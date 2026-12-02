@@ -1,0 +1,30 @@
+{
+  "name": "promotion-agent-tool",
+  "version": "1.0.0",
+  "description": "Phase 1 SFCC Promotion Agent: create/update promotions via SCAPI (pricing/promotions/v1), chat or CSV",
+  "main": "dist/server.js",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "bootstrap": "^5.3.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "marked": "^18.3.0",
+    "redis": "^4.7.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

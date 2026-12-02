@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Promotion Intelligence · SFCC Dashboard</title>
+  <link href="/vendor/bootstrap.min.css" rel="stylesheet" />
+  <link href="/styles.css" rel="stylesheet" />
+  <script src="/vendor/marked.min.js"></script>
+</head>
+<body>
+  <div class="dashboard" id="dashboard">
+  <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()" aria-hidden="true"></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+      <div class="sidebar__brand">
+        <div class="sidebar__logo" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="28" height="28" rx="8" fill="url(#lg)"/>
+            <path d="M8 18V10h3v8H8zm4.5-5h3v5h-3v-5zm4.5 3h3v2h-3v-2z" fill="white" fill-opacity="0.95"/>
+            <defs><linearGradient id="lg" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs>
+          </svg>
+        </div>
+        <div>
+          <p class="sidebar__title">Promotion Buddy</p>
+          <p class="sidebar__subtitle">B2C Commerce</p>
+        </div>
+      </div>
+
+      <nav class="sidebar__nav">
+        <button type="button" class="sidebar__link is-active" id="navExplorer" onclick="navigateDashboard('explorer')">
+          <span class="sidebar__icon" aria-hidden="true">▦</span>
+          Explorer
+        </button>
+        <button type="button" class="sidebar__link" id="navAssistant" onclick="navigateDashboard('assistant')">
+          <span class="sidebar__icon" aria-hidden="true">✦</span>
+          AI Assistant
+        </button>
+        <button type="button" class="sidebar__link" id="navSettings" onclick="toggleSettingsBar()">
+          <span class="sidebar__icon" aria-hidden="true">⚙</span>
+          Configuration
+        </button>
+      </nav>
+
+      <div class="sidebar__env">
+        <span class="sidebar__env-label">Environment</span>
+        <span id="targetBadge" class="sidebar__env-value" title="Site · Org">RefArch</span>
+      </div>
+    </aside>
+
+    <div class="dashboard-main">
+      <header class="topbar">
+        <div class="topbar__left">
+          <button type="button" class="topbar__menu" id="menuToggle" onclick="toggleSidebar()" aria-label="Open menu">
+            <span></span><span></span><span></span>
+          </button>
+          <div>
+            <p class="topbar__breadcrumb">Dashboard</p>
+            <h1 class="topbar__heading" id="pageTitle">Promotions Buddy</h1>
+          </div>
+        </div>
+        <div class="topbar__right">
+          <span id="statusText" class="status-pill" title="Status">Ready</span>
+          <button type="button" class="btn-dash btn-dash--ghost" onclick="testConnection()">Test connection</button>
+          <button type="button" class="btn-dash btn-dash--ghost" onclick="fetchUpdatedPromotions()" title="Compare with SFCC and refresh only when the catalog changed">Fetch updated</button>
+          <button type="button" class="btn-dash btn-dash--primary" onclick="loadPromotions({ forceRefresh: true })" title="Full rebuild from SFCC">Sync</button>
+        </div>
+      </header>
+
+      <section class="kpi-strip" aria-label="Key metrics">
+        <article class="kpi-card kpi-card--anim" style="--i:0">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--blue" aria-hidden="true">∑</span>
+          <div>
+            <p class="kpi-card__label">Total promotions</p>
+            <p id="kpiTotal" class="kpi-card__value">—</p>
+          </div>
+        </article>
+        <article class="kpi-card kpi-card--anim" style="--i:1">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--green" aria-hidden="true">●</span>
+          <div>
+            <p class="kpi-card__label">Enabled</p>
+            <p id="kpiEnabled" class="kpi-card__value kpi-card__value--success">—</p>
+          </div>
+        </article>
+        <article class="kpi-card kpi-card--anim" style="--i:2">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--red" aria-hidden="true">○</span>
+          <div>
+            <p class="kpi-card__label">Disabled</p>
+            <p id="kpiDisabled" class="kpi-card__value kpi-card__value--danger">—</p>
+          </div>
+        </article>
+        <article class="kpi-card kpi-card--anim" style="--i:3">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--violet" aria-hidden="true">P</span>
+          <div>
+            <p class="kpi-card__label">Product class</p>
+            <p id="kpiProduct" class="kpi-card__value kpi-card__value--accent">—</p>
+          </div>
+        </article>
+        <article class="kpi-card kpi-card--anim" style="--i:4">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--order" aria-hidden="true">O</span>
+          <div>
+            <p class="kpi-card__label">Order class</p>
+            <p id="kpiOrder" class="kpi-card__value kpi-card__value--order">—</p>
+          </div>
+        </article>
+        <article class="kpi-card kpi-card--anim" style="--i:5">
+          <div class="kpi-card__glow"></div>
+          <span class="kpi-card__icon kpi-card__icon--shipping" aria-hidden="true">S</span>
+          <div>
+            <p class="kpi-card__label">Shipping class</p>
+            <p id="kpiShipping" class="kpi-card__value kpi-card__value--shipping">—</p>
+          </div>
+        </article>
+      </section>
+
+      <section class="settings-panel settings-panel--dashboard" id="settingsPanel">
+        <div class="settings-panel__header">
+          <button type="button" class="settings-panel__toggle" id="settingsToggleBtn" onclick="toggleSettingsBar()" aria-expanded="false">
+            <span id="settingsArrow" class="settings-chevron">▸</span>
+            Instance &amp; API credentials
+          </button>
+          <button id="settingsCloseBtn" type="button" class="btn-dash btn-dash--ghost btn-dash--sm d-none" onclick="closeSettingsBar()">Close</button>
+        </div>
+        <div id="settingsHorizontalBody" class="settings-panel__body d-none">
+          <div class="row g-3 align-items-end">
+            <div class="col-12 col-sm-6 col-lg-3">
+              <label class="form-label" for="cfgApiKey">Gemini API key</label>
+              <input id="cfgApiKey" type="password" class="form-control form-control-sm" placeholder="Uses .env if blank" autocomplete="off" />
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+              <label class="form-label" for="cfgModel">Model</label>
+              <input id="cfgModel" type="text" class="form-control form-control-sm" value="gemini-3.5-flash-lite" />
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+              <label class="form-label" for="cfgBasicAuth">Basic auth</label>
+              <input id="cfgBasicAuth" type="password" class="form-control form-control-sm" placeholder="Optional" autocomplete="off" />
+            </div>
+            <div class="col-6 col-lg-2">
+              <label class="form-label" for="cfgShortCode">Short code</label>
+              <input id="cfgShortCode" type="text" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-lg-2">
+              <label class="form-label" for="cfgOrgId">Organization</label>
+              <input id="cfgOrgId" type="text" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-lg-2">
+              <label class="form-label" for="cfgSiteId">Site ID</label>
+              <input id="cfgSiteId" type="text" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-lg-2">
+              <label class="form-label" for="cfgTenantId">Tenant</label>
+              <input id="cfgTenantId" type="text" class="form-control form-control-sm" />
+            </div>
+            <div class="col-12 col-lg-3 d-grid">
+              <button type="button" class="btn-dash btn-dash--primary w-100" onclick="loadPromotions({ forceRefresh: true })">Apply &amp; sync</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Hidden bootstrap tab triggers for programmatic switch -->
+      <ul class="nav d-none" role="tablist">
+        <li class="nav-item">
+          <button class="nav-link active" id="explorer-tab" data-bs-toggle="tab" data-bs-target="#explorerPane" type="button"></button>
+        </li>
+        <li class="nav-item">
+          <button class="nav-link" id="assistant-tab" data-bs-toggle="tab" data-bs-target="#assistantPane" type="button"></button>
+        </li>
+      </ul>
+
+      <div class="content-shell">
+      <div class="tab-content content-shell__inner">
+        <div class="tab-pane fade show active dash-panel" id="explorerPane" role="tabpanel">
+          <div class="panel-card panel-card--anim">
+            <div class="explorer-toolbar">
+              <div class="search-field">
+                <span class="search-icon" aria-hidden="true">⌕</span>
+                <input id="searchInput" type="search" class="form-control form-control-sm field-dash" placeholder="Search ID or name…" oninput="renderGrid()" autocomplete="off" />
+              </div>
+            </div>
+            <div class="promo-table-shell">
+              <div class="promo-table-head">
+                <div>
+                  <h2 class="promo-table-head__title">Promotion catalog</h2>
+                  <p id="promoGridMeta" class="promo-table-head__meta">Sync to load promotions</p>
+                </div>
+              </div>
+              <div class="promo-table-scroll data-table-wrap">
+                <table class="promo-table data-table" aria-describedby="promoGridMeta">
+                  <colgroup>
+                    <col class="col-id" />
+                    <col class="col-name" />
+                    <col class="col-class" />
+                    <col class="col-status" />
+                    <col class="col-archived" />
+                    <col class="col-actions" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" class="col-id">Promotion ID</th>
+                      <th scope="col" class="col-name">Display name</th>
+                      <th scope="col" class="col-class">
+                        <div class="th-filter-wrap">
+                          <span>Class</span>
+                          <button type="button" class="th-filter-btn" data-col-filter="class" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by class" onclick="openColumnFilterFlyout(event, 'class')">▾</button>
+                        </div>
+                      </th>
+                      <th scope="col" class="col-status">
+                        <div class="th-filter-wrap">
+                          <span>Status</span>
+                          <button type="button" class="th-filter-btn" data-col-filter="status" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by status" onclick="openColumnFilterFlyout(event, 'status')">▾</button>
+                        </div>
+                      </th>
+                      <th scope="col" class="col-archived">
+                        <div class="th-filter-wrap">
+                          <span>Archive</span>
+                          <button type="button" class="th-filter-btn" data-col-filter="archived" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by archive" onclick="openColumnFilterFlyout(event, 'archived')">▾</button>
+                        </div>
+                      </th>
+                      <th scope="col" class="col-actions">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="promoGridBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-pane fade dash-panel" id="assistantPane" role="tabpanel">
+          <div class="panel-card panel-card--anim assistant-panel">
+            <div class="quick-chips">
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('Show all active promotions on the site.', true)">Active</button>
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('Show all disabled or draft promotions.', true)">Inactive</button>
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('Give me a quick site audit of promotions by class and enabled status.', true)">Audit</button>
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('I want to find the promotions with promo type as App only.', true)">Promo type · App</button>
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('I want to find the promotions where promo test is enabled.', true)">Promo test on</button>
+              <button type="button" class="chip-btn" onclick="sendQuickPrompt('how many promotions we have with promo test as false or not configured', true)">Promo test off / unset</button>
+              <button type="button" class="chip-btn chip-btn--danger" onclick="clearChat()">Clear chat</button>
+            </div>
+            <div id="chatBox" class="chat-scroll-box" role="log" aria-live="polite"></div>
+            <form class="chat-composer" onsubmit="handleChatSubmit(event)">
+              <input id="chatInput" type="text" class="field-dash" placeholder="Ask in plain language…" required autocomplete="off" />
+              <button type="submit" class="btn-dash btn-dash--primary btn-dash--send">Send</button>
+            </form>
+          </div>
+        </div>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="promoCrudModal" tabindex="-1" aria-labelledby="promoCrudModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content modal-dash">
+        <div class="modal-header">
+          <h5 class="modal-title fw-semibold" id="promoCrudModalLabel">Promotion</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <form id="promoCrudForm" onsubmit="handleCrudModalSubmit(event)">
+          <div class="modal-body promo-modal-scroll-body">
+            <div id="promoCrudAlert" class="alert alert-danger d-none py-2 small" role="alert"></div>
+            <div id="promoViewPanel" class="d-none">
+              <div class="row g-2 mb-3 small">
+                <div class="col-sm-6"><strong>ID:</strong> <code id="viewPromoId">-</code></div>
+                <div class="col-sm-6"><strong>Name:</strong> <span id="viewPromoName">-</span></div>
+                <div class="col-sm-4"><strong>Class:</strong> <span id="viewPromoClass">-</span></div>
+                <div class="col-sm-4"><strong>Enabled:</strong> <span id="viewPromoEnabled">-</span></div>
+                <div class="col-sm-4"><strong>Searchable:</strong> <span id="viewPromoSearchable">-</span></div>
+                <div class="col-sm-6"><strong>Exclusivity:</strong> <span id="viewPromoExclusivity">-</span></div>
+                <div class="col-sm-6"><strong>Archived:</strong> <span id="viewPromoArchived">-</span></div>
+                <div class="col-12"><strong>Callout:</strong> <span id="viewPromoCallout">-</span></div>
+              </div>
+              <label class="form-label small fw-semibold">SCAPI response</label>
+              <pre id="viewPromoJson" class="code-block promo-json-scroll mb-0"></pre>
+            </div>
+            <div id="promoFormPanel" class="d-none">
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="crudPromoId" class="form-label small fw-semibold">Promotion ID</label>
+                  <input id="crudPromoId" type="text" class="form-control form-control-sm" required />
+                  <div id="crudPromoIdHelp" class="form-text">Unique ID for SCAPI PUT.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="crudPromoName" class="form-label small fw-semibold">Display name</label>
+                  <input id="crudPromoName" type="text" class="form-control form-control-sm" required />
+                </div>
+                <div class="col-md-4">
+                  <label for="crudPromoClass" class="form-label small fw-semibold">Class</label>
+                  <select id="crudPromoClass" class="form-select form-select-sm">
+                    <option value="product">product</option>
+                    <option value="order">order</option>
+                    <option value="shipping">shipping</option>
+                  </select>
+                </div>
+                <div class="col-md-4">
+                  <label for="crudPromoExclusivity" class="form-label small fw-semibold">Exclusivity</label>
+                  <select id="crudPromoExclusivity" class="form-select form-select-sm">
+                    <option value="">Default</option>
+                    <option value="no">no</option>
+                    <option value="class">class</option>
+                    <option value="global">global</option>
+                  </select>
+                </div>
+                <div class="col-md-4">
+                  <label for="crudPromoDiscountNote" class="form-label small fw-semibold">Discount note</label>
+                  <input id="crudPromoDiscountNote" type="text" class="form-control form-control-sm" />
+                </div>
+                <div class="col-12">
+                  <label for="crudPromoCallout" class="form-label small fw-semibold">Callout</label>
+                  <input id="crudPromoCallout" type="text" class="form-control form-control-sm" />
+                </div>
+              </div>
+            </div>
+            <div id="promoDeletePanel" class="d-none">
+              <p class="small mb-2">Confirm delete <code id="deleteTargetId">-</code></p>
+              <input id="crudDeleteConfirmInput" type="text" class="form-control form-control-sm" placeholder="Type promotion ID" autocomplete="off" />
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+            <button id="promoCrudSubmitBtn" type="submit" class="btn btn-sm btn-primary d-none">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/bootstrap.bundle.min.js"></script>
+  <script src="/crud/promoCrudApi.js"></script>
+  <script src="/crud/promoRowActions.js"></script>
+  <script src="/aiCrud/aiCrudChatHelper.js"></script>
+  <script src="/scapiTracePanel.js"></script>
+  <div id="promoActionsFlyout" class="table-flyout" hidden role="menu" aria-label="Promotion actions"></div>
+  <div id="columnFilterFlyout" class="table-flyout table-flyout--filter" hidden aria-label="Column filter"></div>
+  <script src="/promoTableFlyouts.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+promotionId,name,promotionClass,enabled,siteId,calloutMsg,details,startDate,endDate
+SPRING20-PRODUCT,Spring 20% Off Selected Items,product,true,RefArch,20% off selected items,Spring sale on selected products,2026-12-01T00:00:00.000Z,2026-12-31T23:59:59.000Z
+ORDER10-HOLIDAY,Holiday 10% Off Order,order,false,RefArch,10% off your order,Holiday order-level discount,,
+FREESHIP-OVER-50,Free Shipping Over 50,shipping,true,RefArch,Free shipping on orders over 50,Standard shipping discount,,
