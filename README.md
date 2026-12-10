@@ -1,20 +1,24 @@
-# promotion-agent-tool (Phase 1)
+# Promotion Intelligence (SFCC)
 
-Standalone Node.js + TypeScript agent for SFCC promotions via SCAPI `pricing/promotions/v1` (HTTP PUT). Does not touch SFRA cartridges or dw.json.
+Node.js + TypeScript workbench for **Salesforce B2C Commerce promotions**: natural-language chat, SCAPI list/filter/CRUD, and a cached promotion catalog (Redis optional, disk fallback).
 
 ## Setup
+
 ```bash
-cd promotion-agent-tool
 npm install
-cp .env.example .env   # fill in values
-npm run dev            # http://localhost:3000
+cp .env.example .env   # SFCC + Gemini credentials
+npm run dev            # default http://localhost:3000 (see PORT in .env)
 ```
+
 Production: `npm run build && npm start`.
 
-## CSV
-Columns: `promotionId,name,promotionClass,enabled,siteId,calloutMsg,details,startDate,endDate`
-(required: first four). In chat: "Process promotions.csv", or use Attach CSV in the UI.
+## Features
+
+- **AI Assistant** — Gemini parses intent; list/filter runs against the local promotion cache (minimal SCAPI per chat turn).
+- **Explorer** — Dashboard table, column filters, promotion CRUD via UI modals.
+- **Cache** — Sync / Fetch updated; 24h TTL (`PROMO_CACHE_*` in `.env.example`).
 
 ## Notes
-- Discount rules, product/category qualifiers and campaign linking are configured in Business Manager.
-- Request body shape (promotionClass casing, `{ default }` maps for calloutMsg/details) lives in `buildBody()` and `PROMOTION_CLASS_WIRE` in `src/scapiClient.ts`; verify against the current SCAPI Promotions API reference.
+
+- Promotion shells are managed through SCAPI `pricing/promotions/v1`. The promotion view also requests `getPromotionDiscountRule`. On instances where that operation is not enabled, Salesforce returns 404 even when the promotion exists.
+- Configure `SFCC_*` and `GEMINI_API_KEY` in `.env` or in the in-app Configuration panel.

@@ -1,31 +1,68 @@
 let allPromotions = [];
-let chatHistory = [];
-let settingsOpen = false;
+const CHAT_SESSION_KEY = 'promoBuddy.sessionId';
+const CHAT_SESSION_ID = /^[A-Za-z0-9_-]{8,80}$/;
+
+function chatSessionId() {
+  let id = localStorage.getItem(CHAT_SESSION_KEY);
+  if (!CHAT_SESSION_ID.test(id || '')) {
+    id = sessionStorage.getItem(CHAT_SESSION_KEY);
+  }
+  if (!CHAT_SESSION_ID.test(id || '')) {
+    id = crypto.randomUUID();
+  }
+  localStorage.setItem(CHAT_SESSION_KEY, id);
+  return id;
+}
 let currentChatTurn = null;
+let pendingConfirmation = null;
+let fullCatalogPromotions = null;
+let viewingQueryResults = false;
+let lastCatalogTotal = null;
 
-const PAGE_TITLES = {
-  explorer: 'Promotions Buddy',
-  assistant: 'AI Assistant',
-};
-
-function toggleSidebar() {
-  document.getElementById('dashboard')?.classList.toggle('sidebar-open');
+function openSettingsModal() {
+  const el = document.getElementById('settingsModal');
+  if (!el) return;
+  bootstrap.Modal.getOrCreateInstance(el).show();
 }
 
-function closeSidebar() {
-  document.getElementById('dashboard')?.classList.remove('sidebar-open');
+function toggleMobileChat() {
+  const shell = document.getElementById('dashboard');
+  const chat = document.getElementById('workspaceChat');
+  const toggle = document.getElementById('chatToggle');
+  const open = shell?.classList.toggle('chat-drawer-open');
+  if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open && chat) chat.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-function navigateDashboard(page) {
-  const tabId = page === 'assistant' ? 'assistant-tab' : 'explorer-tab';
-  const tabEl = document.getElementById(tabId);
-  if (tabEl) bootstrap.Tab.getOrCreateInstance(tabEl).show();
+async function refreshPromotionCatalogFromServer({ forceRefresh = false } = {}) {
+  await loadPromotions({ forceRefresh });
+}
 
-  settingsOpen = false;
-  updateSettingsBarUI();
-  syncNavWithActiveTab();
+let catalogLoadDepth = 0;
 
-  closeSidebar();
+function setCatalogLoadCopy(title, text) {
+  const titleEl = document.getElementById('catalogLoaderTitle');
+  const textEl = document.getElementById('catalogLoaderText');
+  if (title && titleEl) titleEl.textContent = title;
+  if (text && textEl) textEl.textContent = text;
+}
+
+function beginCatalogLoad(title, text) {
+  catalogLoadDepth += 1;
+  setCatalogLoadCopy(title, text);
+  const loader = document.getElementById('catalogLoader');
+  if (!loader) return;
+  loader.hidden = false;
+  loader.setAttribute('aria-busy', 'true');
+}
+
+function endCatalogLoad() {
+  catalogLoadDepth = Math.max(0, catalogLoadDepth - 1);
+  if (catalogLoadDepth > 0) return;
+  const loader = document.getElementById('catalogLoader');
+  if (!loader) return;
+  loader.hidden = true;
+  loader.setAttribute('aria-busy', 'false');
 }
 
 function pulseKpiCards() {
@@ -36,61 +73,18 @@ function pulseKpiCards() {
   });
 }
 
-function syncNavWithActiveTab() {
-  const assistantActive = document.getElementById('assistantPane')?.classList.contains('active');
-  const page = assistantActive ? 'assistant' : 'explorer';
-  document.getElementById('navExplorer')?.classList.toggle('is-active', page === 'explorer' && !settingsOpen);
-  document.getElementById('navAssistant')?.classList.toggle('is-active', page === 'assistant' && !settingsOpen);
-  document.getElementById('navSettings')?.classList.toggle('is-active', settingsOpen);
-  const title = document.getElementById('pageTitle');
-  if (!title) return;
-  if (settingsOpen) {
-    title.textContent = 'Configuration';
-    return;
-  }
-  title.textContent = PAGE_TITLES[page];
+function isCacheEnabled() {
+  const el = document.getElementById('cfgCacheEnabled');
+  return !el || el.checked;
 }
 
-function toggleSettingsBar() {
-  settingsOpen = !settingsOpen;
-  updateSettingsBarUI();
-  syncNavWithActiveTab();
-}
-
-function closeSettingsBar() {
-  settingsOpen = false;
-  updateSettingsBarUI();
-  syncNavWithActiveTab();
-}
-
-function updateSettingsBarUI() {
-  const body = document.getElementById('settingsHorizontalBody');
-  const arrow = document.getElementById('settingsArrow');
-  const closeBtn = document.getElementById('settingsCloseBtn');
-  const panel = document.getElementById('settingsPanel');
-  const toggleBtn = document.getElementById('settingsToggleBtn');
-
-  if (settingsOpen) {
-    body.classList.remove('d-none');
-    closeBtn.classList.remove('d-none');
-    panel?.classList.add('is-open');
-    if (arrow) arrow.textContent = '▾';
-    toggleBtn?.setAttribute('aria-expanded', 'true');
-  } else {
-    body.classList.add('d-none');
-    closeBtn.classList.add('d-none');
-    panel?.classList.remove('is-open');
-    if (arrow) arrow.textContent = '▸';
-    toggleBtn?.setAttribute('aria-expanded', 'false');
-  }
+function onCacheToggleChange() {
+  localStorage.setItem('promoBuddy.cacheEnabled', isCacheEnabled() ? '1' : '0');
 }
 
 function getConfigs() {
   return {
-    llmConfig: {
-      apiKey: document.getElementById('cfgApiKey').value.trim() || undefined,
-      model: document.getElementById('cfgModel').value.trim() || undefined,
-    },
+    cacheEnabled: isCacheEnabled(),
     sfccConfig: {
       basicAuth: document.getElementById('cfgBasicAuth').value.trim() || undefined,
       shortCode: document.getElementById('cfgShortCode').value.trim(),
@@ -123,11 +117,8 @@ function appendWelcomeMessage() {
   el.className = 'chat-welcome';
   el.innerHTML = `
     <strong>Promotion assistant</strong>
-  <p class="mb-0 mt-1">Search and filter via SCAPI (including custom attributes), inspect promotions, or create and update them with guided confirmations.</p>
-    <ul>
-      <li>Plain language filters — e.g. <em>promo type as App</em> or <em>promo test is enabled</em></li>
-      <li>Explorer tab for full grid view and CRUD actions</li>
-    </ul>
+    <p>Ask with any combination of status, class, and field values. Example: enabled order promotions whose callout contains a word.</p>
+    <p>Matches stay in the catalog. I only filter after a field name is clear.</p>
   `;
   box.appendChild(el);
   currentChatTurn = null;
@@ -168,17 +159,45 @@ function addMessage(text, role, isMarkdown = false) {
   box.scrollTop = box.scrollHeight;
 }
 
-function appendToCurrentTurn(node) {
-  const turn = currentChatTurn || document.getElementById('chatBox');
-  turn.appendChild(node);
-  document.getElementById('chatBox').scrollTop = document.getElementById('chatBox').scrollHeight;
-}
-
-function clearChat() {
-  chatHistory = [];
+async function clearChat() {
+  const previous = chatSessionId();
+  await fetch('/api/chat/clear', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: previous }),
+  }).catch(() => {});
+  localStorage.setItem(CHAT_SESSION_KEY, crypto.randomUUID());
+  pendingConfirmation = null;
   currentChatTurn = null;
   document.getElementById('chatBox').innerHTML = '';
   appendWelcomeMessage();
+}
+
+async function restoreChat() {
+  const box = document.getElementById('chatBox');
+  if (box) box.innerHTML = '';
+  currentChatTurn = null;
+  pendingConfirmation = null;
+  try {
+    const res = await fetch(`/api/chat/history?sessionId=${encodeURIComponent(chatSessionId())}`);
+    const data = await res.json();
+    if (data.sessionId) localStorage.setItem(CHAT_SESSION_KEY, data.sessionId);
+    const turns = Array.isArray(data.turns) ? data.turns : [];
+    if (!turns.length) {
+      appendWelcomeMessage();
+      return;
+    }
+    for (const turn of turns) {
+      const fromUser = turn.role === 'user';
+      addMessage(String(turn.text || ''), fromUser ? 'user' : 'bot', !fromUser);
+    }
+    if (data.pendingConfirmation) {
+      pendingConfirmation = data.pendingConfirmation;
+      renderConfirmationActions(data.pendingConfirmation);
+    }
+  } catch {
+    appendWelcomeMessage();
+  }
 }
 
 async function testConnection() {
@@ -206,15 +225,15 @@ function formatCacheStatusLine(data) {
   return parts.join(' · ');
 }
 
-function applyPromotionListPayload(data) {
-  allPromotions = data.hits || [];
+function paintCatalogFromCurrent() {
   const enabledCount = allPromotions.filter((p) => p.enabled).length;
   const disabledCount = allPromotions.filter((p) => !p.enabled).length;
   const productCount = allPromotions.filter((p) => p.promotionClass === 'product').length;
   const orderCount = allPromotions.filter((p) => p.promotionClass === 'order').length;
   const shippingCount = allPromotions.filter((p) => p.promotionClass === 'shipping').length;
+  const total = viewingQueryResults ? allPromotions.length : (lastCatalogTotal ?? allPromotions.length);
 
-  document.getElementById('kpiTotal').textContent = data.total ?? allPromotions.length;
+  document.getElementById('kpiTotal').textContent = total;
   document.getElementById('kpiEnabled').textContent = enabledCount;
   document.getElementById('kpiDisabled').textContent = disabledCount;
   document.getElementById('kpiProduct').textContent = productCount;
@@ -224,44 +243,142 @@ function applyPromotionListPayload(data) {
   renderGrid();
 }
 
+function applyPromotionListPayload(data) {
+  allPromotions = data.hits || [];
+  if (!data.queryMode) {
+    viewingQueryResults = false;
+    fullCatalogPromotions = null;
+    lastCatalogTotal = data.total ?? allPromotions.length;
+  }
+  renderGrid._queryMeta = data.queryMode ? data.queryMeta || null : null;
+  paintCatalogFromCurrent();
+}
+
+function mergePromotionRecord(list, promo) {
+  const id = String(promo.id);
+  const index = list.findIndex((row) => String(row.id) === id);
+  if (index < 0) return [...list, promo];
+  const next = list.slice();
+  next[index] = { ...list[index], ...promo, id };
+  return next;
+}
+
+function patchCatalogPromotion(promo) {
+  if (!promo || typeof promo !== 'object') return;
+  const id = String(promo.id || promo.promotionId || '').trim();
+  if (!id) return;
+  const { scapiTrace: _trace, ...rest } = promo;
+  const next = { ...rest, id };
+  allPromotions = mergePromotionRecord(allPromotions, next);
+  if (Array.isArray(fullCatalogPromotions)) {
+    fullCatalogPromotions = mergePromotionRecord(fullCatalogPromotions, next);
+  }
+  if (!viewingQueryResults) lastCatalogTotal = allPromotions.length;
+  paintCatalogFromCurrent();
+}
+
+function removeCatalogPromotion(id) {
+  const clean = String(id || '').trim();
+  if (!clean) return;
+  const before = allPromotions.length;
+  allPromotions = allPromotions.filter((row) => String(row.id) !== clean);
+  if (Array.isArray(fullCatalogPromotions)) {
+    fullCatalogPromotions = fullCatalogPromotions.filter((row) => String(row.id) !== clean);
+  }
+  if (!viewingQueryResults && allPromotions.length < before) {
+    lastCatalogTotal = Math.max(0, (lastCatalogTotal ?? before) - 1);
+  }
+  paintCatalogFromCurrent();
+}
+
+function restoreFullCatalogFromQueryView() {
+  if (!viewingQueryResults || !fullCatalogPromotions?.length) {
+    viewingQueryResults = false;
+    return false;
+  }
+  viewingQueryResults = false;
+  applyPromotionListPayload({
+    hits: fullCatalogPromotions,
+    total: lastCatalogTotal ?? fullCatalogPromotions.length,
+  });
+  fullCatalogPromotions = null;
+  return true;
+}
+
+function applyExplorerQueryFromChat(data) {
+  const hits = data.explorerHits;
+  if (!Array.isArray(hits)) return;
+
+  if (!viewingQueryResults && allPromotions.length > 0) {
+    fullCatalogPromotions = allPromotions.slice();
+    lastCatalogTotal = lastCatalogTotal ?? allPromotions.length;
+  }
+  viewingQueryResults = true;
+
+  const catalogTotal = data.catalogTotal ?? lastCatalogTotal ?? hits.length;
+  applyPromotionListPayload({
+    hits,
+    total: hits.length,
+    queryMode: true,
+    queryMeta: {
+      returnedCount: data.returnedCount ?? hits.length,
+      catalogTotal,
+    },
+  });
+}
+
 async function loadPromotions({ forceRefresh = false, verifyVersion = false } = {}) {
   const cfg = getConfigs().sfccConfig;
   const badge = document.getElementById('targetBadge');
   if (badge) badge.textContent = `${cfg.siteId} · ${cfg.orgId}`;
-  setStatus(forceRefresh ? 'Syncing promotions…' : 'Loading catalog…', 'busy');
-  const res = await fetch('/api/promotions/list', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sfccConfig: cfg, forceRefresh, verifyVersion, allowStale: true }),
-  });
-  const data = await res.json();
-  if (data.error) {
-    setStatus(data.error, 'error');
-    return;
+  const refreshing = forceRefresh || !isCacheEnabled();
+  setStatus(refreshing ? 'Syncing promotions…' : 'Loading promotions…', 'busy');
+  beginCatalogLoad(
+    refreshing ? 'Syncing promotions' : 'Loading promotions',
+    refreshing ? 'Checking Salesforce for promotion changes' : 'Reading the saved catalog'
+  );
+  try {
+    const res = await fetch('/api/promotions/list', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sfccConfig: cfg, forceRefresh: refreshing, verifyVersion, allowStale: isCacheEnabled(), cacheEnabled: isCacheEnabled() }),
+    });
+    const data = await res.json();
+    if (data.error) {
+      setStatus(data.error, 'error');
+      return;
+    }
+    applyPromotionListPayload(data);
+    const statusMsg = data.cache?.message || formatCacheStatusLine(data);
+    setStatus(statusMsg);
+  } finally {
+    endCatalogLoad();
   }
-  applyPromotionListPayload(data);
-  const statusMsg = data.cache?.message || formatCacheStatusLine(data);
-  setStatus(statusMsg);
 }
 
 async function fetchUpdatedPromotions() {
   const cfg = getConfigs().sfccConfig;
-  setStatus('Checking SFCC for catalog changes…', 'busy');
-  const res = await fetch('/api/promotions/fetch-updated', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sfccConfig: cfg }),
-  });
-  const data = await res.json();
-  if (!res.ok || data.error) {
-    setStatus(data.error || 'Fetch updated failed', 'error');
-    return;
-  }
-  applyPromotionListPayload(data);
-  if (data.updated) {
-    setStatus(data.message || `Updated — ${data.total} promotions loaded from SFCC`);
-  } else {
-    setStatus(data.message || `Up to date — ${data.total} promotions (local cache)`);
+  setStatus('Loading promotions...', 'busy');
+  beginCatalogLoad('Fetching updates', 'Comparing the catalog with Salesforce');
+  try {
+    const res = await fetch('/api/promotions/fetch-updated', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sfccConfig: cfg, cacheEnabled: isCacheEnabled() }),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      setStatus(data.error || 'Fetch updated failed', 'error');
+      return;
+    }
+    applyPromotionListPayload(data);
+    if (data.updated) {
+      setStatus(data.message || `Updated — ${data.total} promotions loaded from SFCC`);
+    } else {
+      setStatus(data.message || `Up to date — ${data.total} promotions (local cache)`);
+    }
+  } finally {
+    endCatalogLoad();
   }
 }
 
@@ -300,11 +417,20 @@ function escapeGridHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function updatePromoGridMeta(shown, total) {
+function updatePromoGridMeta(shown, total, queryMeta) {
   const meta = document.getElementById('promoGridMeta');
   if (!meta) return;
   if (!total) {
     meta.textContent = 'Sync to load promotions from your site';
+    return;
+  }
+  if (queryMeta?.catalogTotal != null) {
+    const siteTotal = queryMeta.catalogTotal;
+    if (shown === total) {
+      meta.textContent = `Query results: ${total} promotion${total === 1 ? '' : 's'} (${siteTotal} on site) — Clear filters for full catalog`;
+      return;
+    }
+    meta.textContent = `Query results: ${shown} of ${total} shown (${siteTotal} on site) — Clear filters for full catalog`;
     return;
   }
   if (shown === total) {
@@ -314,10 +440,29 @@ function updatePromoGridMeta(shown, total) {
   meta.textContent = `Showing ${shown} of ${total} promotions (filtered)`;
 }
 
+function promotionRowHtml(p) {
+  const nameStr = typeof p.name === 'string' ? p.name : p.name?.default || '(no display name)';
+  const safeId = escapeGridHtml(p.id);
+  const safeJs = String(p.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const safeName = escapeGridHtml(nameStr);
+  return `
+    <tr class="promo-row">
+      <td class="col-id">
+        <button type="button" class="promo-id-btn" title="View ${safeId}" onclick="onActionView('${safeJs}')">${safeId}</button>
+      </td>
+      <td class="col-name">
+        <span class="promo-name" title="${safeName}">${safeName}</span>
+      </td>
+      <td class="col-class">${classBadge(p.promotionClass)}</td>
+      <td class="col-status">${statusBadge(p.enabled)}</td>
+      <td class="col-archived">${archiveBadge(p.archived)}</td>
+      <td class="col-actions">${renderPromoActionButtons(p)}</td>
+    </tr>`;
+}
+
 function renderGrid() {
   const q = document.getElementById('searchInput').value.toLowerCase();
   const tbody = document.getElementById('promoGridBody');
-  tbody.innerHTML = '';
 
   const filtered = allPromotions.filter((p) => {
     const nameStr = typeof p.name === 'string' ? p.name : p.name?.default || '';
@@ -329,11 +474,9 @@ function renderGrid() {
   if (typeof updateColumnFilterIndicators === 'function') {
     updateColumnFilterIndicators();
   }
-  if (typeof closeTableFlyouts === 'function') {
-    closeTableFlyouts();
-  }
 
-  updatePromoGridMeta(filtered.length, allPromotions.length);
+  const queryMeta = renderGrid._queryMeta;
+  updatePromoGridMeta(filtered.length, allPromotions.length, queryMeta);
 
   if (allPromotions.length === 0) {
     tbody.innerHTML = `
@@ -361,50 +504,199 @@ function renderGrid() {
     return;
   }
 
-  for (const p of filtered) {
-    const nameStr = typeof p.name === 'string' ? p.name : p.name?.default || '(no display name)';
-    const safeId = escapeGridHtml(p.id);
-    const safeJs = String(p.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-    const safeName = escapeGridHtml(nameStr);
-    const tr = document.createElement('tr');
-    tr.className = 'promo-row';
-    tr.innerHTML = `
-      <td class="col-id">
-        <button type="button" class="promo-id-btn" title="View ${safeId}" onclick="onActionView('${safeJs}')">${safeId}</button>
-      </td>
-      <td class="col-name">
-        <span class="promo-name" title="${safeName}">${safeName}</span>
-      </td>
-      <td class="col-class">${classBadge(p.promotionClass)}</td>
-      <td class="col-status">${statusBadge(p.enabled)}</td>
-      <td class="col-archived">${archiveBadge(p.archived)}</td>
-      <td class="col-actions">${renderPromoActionButtons(p)}</td>
-    `;
-    tbody.appendChild(tr);
-  }
-}
-
-async function deletePromo(id) {
-  if (!confirm(`Delete promotion "${id}" from Salesforce B2C Commerce?`)) return;
-  const res = await fetch('/api/promotions/delete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ promotionId: id, ...getConfigs() }),
-  });
-  const data = await res.json();
-  if (data.error) {
-    alert(`Delete failed: ${data.error}`);
-  } else {
-    setStatus(`Deleted ${id}`);
-    loadPromotions();
-  }
+  tbody.innerHTML = filtered.map(promotionRowHtml).join('');
 }
 
 async function sendQuickPrompt(text, resetHistory = false) {
-  navigateDashboard('assistant');
-  if (resetHistory) clearChat();
-  document.getElementById('chatInput').value = text;
+  if (resetHistory) await clearChat();
+  const input = document.getElementById('chatInput');
+  if (input) {
+    input.value = text;
+    input.focus();
+  }
   await handleChatSubmit(new Event('submit'));
+}
+
+function renderConfirmationActions(confirmation) {
+  if (!confirmation?.options?.length || !currentChatTurn) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'chat-confirm';
+  for (const option of confirmation.options) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chat-confirm__btn';
+    btn.textContent = `Use ${option.attributeKey} = ${option.value} (${option.promotionCount})`;
+    btn.addEventListener('click', () => {
+      submitConfirmation({
+        attributeKey: option.attributeKey,
+        operator: option.operator,
+        value: option.value,
+      });
+    });
+    wrap.appendChild(btn);
+  }
+  const decline = document.createElement('button');
+  decline.type = 'button';
+  decline.className = 'chat-confirm__btn chat-confirm__btn--muted';
+  decline.textContent = 'None of these';
+  decline.addEventListener('click', () => submitConfirmation({ decline: true }));
+  wrap.appendChild(decline);
+  currentChatTurn.appendChild(wrap);
+  document.getElementById('chatBox').scrollTop = document.getElementById('chatBox').scrollHeight;
+}
+
+function consumeSseBuffer(buffer, onEvent) {
+  const parts = buffer.split('\n\n');
+  const rest = parts.pop() ?? '';
+  for (const part of parts) {
+    if (!part.trim()) continue;
+    let event = 'message';
+    const dataLines = [];
+    for (const line of part.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) continue;
+    onEvent(event, JSON.parse(dataLines.join('\n')));
+  }
+  return rest;
+}
+
+function openBotStream() {
+  const box = document.getElementById('chatBox');
+  const turn = currentChatTurn || box;
+  const block = document.createElement('div');
+  block.className = 'msg-bot-block';
+  const avatar = document.createElement('div');
+  avatar.className = 'msg-bot-avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = 'AI';
+  const content = document.createElement('div');
+  content.className = 'msg-bot-content';
+  block.appendChild(avatar);
+  block.appendChild(content);
+  turn.appendChild(block);
+  let raw = '';
+  return {
+    append(text) {
+      raw += text;
+      content.textContent = raw;
+      box.scrollTop = box.scrollHeight;
+    },
+    finish(markdown) {
+      if (window.marked) content.innerHTML = marked.parse(markdown, { breaks: true, gfm: true });
+      else content.textContent = markdown;
+      box.scrollTop = box.scrollHeight;
+    },
+    showInterpretation(text) {
+      if (!text) return;
+      const details = document.createElement('details');
+      details.className = 'chat-interpret';
+      const summary = document.createElement('summary');
+      summary.textContent = 'How this was interpreted';
+      const pre = document.createElement('pre');
+      pre.textContent = text;
+      details.append(summary, pre);
+      content.appendChild(details);
+      box.scrollTop = box.scrollHeight;
+    },
+  };
+}
+
+async function applyChatResult(data) {
+  if (data.sessionId) localStorage.setItem(CHAT_SESSION_KEY, data.sessionId);
+  pendingConfirmation = data.awaitingConfirmation ? data.confirmation : null;
+  if (data.awaitingConfirmation) renderConfirmationActions(data.confirmation);
+  const routeNote = data.awaitingConfirmation
+    ? 'Waiting for confirmation'
+    : data.route === 'direct_promotion_query'
+      ? 'Ready · SCAPI direct'
+      : data.route === 'agent_crud'
+        ? 'Ready · catalog updated'
+        : 'Ready';
+  setStatus(routeNote);
+  if (data.route === 'agent_crud') {
+    await refreshPromotionCatalogFromServer({ forceRefresh: false });
+  } else if (!data.explorerAlreadyApplied && data.route === 'direct_promotion_query' && !data.awaitingConfirmation && Array.isArray(data.explorerHits)) {
+    if (typeof resetColumnFilterSelectionDefaults === 'function') {
+      resetColumnFilterSelectionDefaults();
+    }
+    const search = document.getElementById('searchInput');
+    if (search) search.value = '';
+    if (typeof updateColumnFilterIndicators === 'function') updateColumnFilterIndicators();
+    applyExplorerQueryFromChat(data);
+  }
+}
+
+async function postChat(message, extra) {
+  setStatus('Processing…', 'busy');
+  beginCatalogLoad('Updating results', 'Matching promotions in the catalog');
+  let catalogReady = false;
+  const releaseCatalog = () => {
+    if (catalogReady) return;
+    catalogReady = true;
+    endCatalogLoad();
+  };
+  const stream = openBotStream();
+  try {
+    const res = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        sessionId: chatSessionId(),
+        pendingConfirmation,
+        ...extra,
+        ...getConfigs(),
+      }),
+    });
+    if (!res.ok || !res.body) {
+      const data = await res.json().catch(() => ({ error: 'Chat failed' }));
+      stream.finish(`**Error:** ${data.error || 'Chat failed'}`);
+      setStatus('Error', 'error');
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let result = null;
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      buffer = consumeSseBuffer(buffer, (event, data) => {
+        if (event === 'status' && data.stage) {
+          setStatus(data.stage, 'busy');
+          setCatalogLoadCopy('Updating results', data.stage === 'planning' ? 'Reading the request' : 'Matching promotions in the catalog');
+        } else if (event === 'catalog' && Array.isArray(data.explorerHits)) {
+          if (typeof resetColumnFilterSelectionDefaults === 'function') resetColumnFilterSelectionDefaults();
+          const search = document.getElementById('searchInput');
+          if (search) search.value = '';
+          if (typeof updateColumnFilterIndicators === 'function') updateColumnFilterIndicators();
+          applyExplorerQueryFromChat(data);
+          releaseCatalog();
+        } else if (event === 'token' && data.text) stream.append(data.text);
+        else if (event === 'error') {
+          stream.finish(`**Error:** ${data.error || 'Chat failed'}`);
+          setStatus('Error', 'error');
+        } else if (event === 'result') result = data;
+      });
+    }
+    if (result) {
+      stream.finish(result.reply || '');
+      stream.showInterpretation(result.interpretation);
+      result.explorerAlreadyApplied = catalogReady;
+      await applyChatResult(result);
+    }
+  } finally {
+    releaseCatalog();
+  }
+}
+
+async function submitConfirmation(choice) {
+  const label = choice.decline ? 'None of these' : `Use ${choice.attributeKey} = ${choice.value}`;
+  addMessage(label, 'user', false);
+  await postChat(label, { confirmationChoice: choice });
 }
 
 async function handleChatSubmit(e) {
@@ -414,57 +706,11 @@ async function handleChatSubmit(e) {
   if (!message) return;
   input.value = '';
   addMessage(message, 'user', false);
-  setStatus('Processing…', 'busy');
-
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history: chatHistory, ...getConfigs() }),
-  });
-  const data = await res.json();
-  if (data.error) {
-    addMessage(`**Error:** ${data.error}`, 'bot', true);
-    setStatus('Error', 'error');
-  } else {
-    chatHistory = data.history;
-    addMessage(data.reply, 'bot', true);
-    if (typeof renderScapiTraceAccordion === 'function') {
-      appendToCurrentTurn(
-        renderScapiTraceAccordion({
-          scapiTrace: data.scapiTrace,
-          intent: data.intent,
-          parseSource: data.parseSource,
-          route: data.route,
-          attributeCatalog: data.attributeCatalog,
-        })
-      );
-    }
-  const routeNote =
-      data.route === 'direct_promotion_query'
-        ? 'Ready · SCAPI direct'
-        : 'Ready';
-    setStatus(routeNote);
-  }
-}
-
-function wireDashboardTabs() {
-  const explorerTab = document.getElementById('explorer-tab');
-  const assistantTab = document.getElementById('assistant-tab');
-  explorerTab?.addEventListener('shown.bs.tab', () => {
-    settingsOpen = false;
-    updateSettingsBarUI();
-    syncNavWithActiveTab();
-  });
-  assistantTab?.addEventListener('shown.bs.tab', () => {
-    settingsOpen = false;
-    updateSettingsBarUI();
-    syncNavWithActiveTab();
-  });
+  await postChat(message);
 }
 
 (async function init() {
   if (typeof wireTableFlyoutDismiss === 'function') wireTableFlyoutDismiss();
-  wireDashboardTabs();
   const res = await fetch('/api/defaults');
   const d = await res.json();
   document.getElementById('cfgShortCode').value = d.shortCode;
@@ -472,8 +718,16 @@ function wireDashboardTabs() {
   document.getElementById('cfgSiteId').value = d.siteId;
   if (d.tenantId) document.getElementById('cfgTenantId').value = d.tenantId;
   document.getElementById('cfgModel').value = d.model;
+  const keyStatus = document.getElementById('cfgKeyStatus');
+  if (keyStatus) {
+    keyStatus.textContent = d.hasEnvApiKey
+      ? 'Gemini key is configured on the server.'
+      : 'GEMINI_API_KEY is not set on the server.';
+  }
+  const cacheToggle = document.getElementById('cfgCacheEnabled');
+  if (cacheToggle) cacheToggle.checked = localStorage.getItem('promoBuddy.cacheEnabled') !== '0';
   const badge = document.getElementById('targetBadge');
   if (badge) badge.textContent = `${d.siteId} · ${d.orgId}`;
-  appendWelcomeMessage();
+  restoreChat();
   loadPromotions();
 })();

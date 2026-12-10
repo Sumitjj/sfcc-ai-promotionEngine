@@ -1,21 +1,20 @@
 import { createHash } from 'node:crypto';
-import { SfccRuntimeConfig } from './auth';
+import { SfccRuntimeConfig } from './auth.js';
 import {
   fetchPromotionSearchMeta,
   getPromotionById,
   PromotionRecord,
   searchPromotions,
-} from './scapiClient';
-import { ScapiTraceCollector } from './scapiTrace';
+} from './scapiClient.js';
+import { ScapiTraceCollector } from './scapiTrace.js';
 import {
-  deletePromotionCache,
   isCacheEntryExpired,
   PromotionCacheStorage,
   PromotionSiteCache,
   promotionCacheTtlMs,
   readPromotionCache,
   writePromotionCache,
-} from './promoCacheStore';
+} from './promoCacheStore.js';
 
 export function buildPromotionCacheKey(cfg?: Partial<SfccRuntimeConfig>): string {
   const orgId = (cfg?.orgId || process.env.SFCC_ORG_ID || '').trim();
@@ -27,29 +26,6 @@ export function computeCatalogVersion(total: number, promotions: PromotionRecord
   const ids = promotions.map((p) => String(p.id ?? '')).sort();
   const payload = `${total}\n${ids.join('\n')}`;
   return createHash('sha256').update(payload).digest('hex').slice(0, 20);
-}
-
-const RELATION_FIELD_KEYS = [
-  'campaigns',
-  'campaignIds',
-  'coupons',
-  'couponIds',
-  'customerGroups',
-  'customerGroupIds',
-  'assignedCampaigns',
-  'assignedCoupons',
-  'excludedCustomerGroups',
-];
-
-export function extractPromotionRelations(promo: PromotionRecord): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const row = promo as Record<string, unknown>;
-  for (const key of RELATION_FIELD_KEYS) {
-    if (row[key] !== undefined && row[key] !== null) {
-      out[key] = row[key];
-    }
-  }
-  return out;
 }
 
 function shouldEnrichAll(): boolean {
@@ -66,6 +42,36 @@ function enrichEnabled(): boolean {
   return (process.env.PROMO_CACHE_ENRICH || 'true').trim().toLowerCase() !== 'false';
 }
 
+const enrichedRecords = new Map<string, { stamp: string; record: PromotionRecord }>();
+
+function promotionFreshnessStamp(record: PromotionRecord): string {
+  const id = String(record.id ?? '').trim();
+  const modified = String(record.lastModified ?? '').trim();
+  if (!id || !modified) return '';
+  return `${id}@${modified}`;
+}
+
+function rememberEnrichedPromotion(record: PromotionRecord): void {
+  const id = String(record.id ?? '').trim();
+  const stamp = promotionFreshnessStamp(record);
+  if (!id) return;
+  if (!stamp) {
+    enrichedRecords.delete(id);
+    return;
+  }
+  enrichedRecords.set(id, { stamp, record: { ...record, id } });
+}
+
+function forgetEnrichedPromotion(promotionId: string): void {
+  const id = promotionId.trim();
+  if (id) enrichedRecords.delete(id);
+}
+
+function rememberCatalog(entry: PromotionSiteCache): void {
+  if (entry.enrichmentLevel !== 'full') return;
+  for (const promo of entry.promotions) rememberEnrichedPromotion(promo);
+}
+
 async function enrichPromotionsFromScapi(
   hits: PromotionRecord[],
   cfg?: Partial<SfccRuntimeConfig>,
@@ -77,18 +83,33 @@ async function enrichPromotionsFromScapi(
 
   const enrichAll = shouldEnrichAll();
   const concurrency = enrichConcurrency();
-  const targets = enrichAll
+  const candidates = enrichAll
     ? hits
     : hits.filter((p) => {
         const keys = Object.keys(p).filter((k) => k.startsWith('c_'));
         return keys.length === 0;
       });
 
-  if (targets.length === 0) {
-    return { promotions: hits, enrichmentLevel: 'search' };
+  const byId = new Map(hits.map((p) => [String(p.id), { ...p }]));
+  const targets: PromotionRecord[] = [];
+  for (const hit of candidates) {
+    const id = String(hit.id ?? '').trim();
+    const stamp = promotionFreshnessStamp(hit);
+    const remembered = id ? enrichedRecords.get(id) : undefined;
+    if (id && stamp && remembered?.stamp === stamp) {
+      byId.set(id, remembered.record);
+      continue;
+    }
+    targets.push(hit);
   }
 
-  const byId = new Map(hits.map((p) => [String(p.id), { ...p }]));
+  if (targets.length === 0) {
+    return {
+      promotions: hits.map((p) => byId.get(String(p.id)) ?? p),
+      enrichmentLevel: candidates.length ? 'full' : 'search',
+    };
+  }
+
   let index = 0;
 
   async function worker() {
@@ -97,9 +118,13 @@ async function enrichPromotionsFromScapi(
       index += 1;
       const id = String(current.id ?? '').trim();
       if (!id) continue;
+      const stamp = promotionFreshnessStamp(current);
       try {
         const full = await getPromotionById(id, cfg, { trace });
-        byId.set(id, { ...current, ...full, id });
+        const record = { ...full, id: String(full.id || id) };
+        byId.set(id, record);
+        if (stamp) enrichedRecords.set(id, { stamp, record });
+        else rememberEnrichedPromotion(record);
       } catch {
         /* keep search hit */
       }
@@ -128,6 +153,8 @@ export async function refreshPromotionCache(
 ): Promise<RefreshPromotionCacheResult> {
   const trace = opts?.trace ?? new ScapiTraceCollector();
   const cacheKey = buildPromotionCacheKey(cfg);
+  const existing = await readPromotionCache(cacheKey);
+  if (existing.entry) rememberCatalog(existing.entry);
   const orgId = (cfg?.orgId || process.env.SFCC_ORG_ID || '').trim();
   const siteId = (cfg?.siteId || process.env.SFCC_SITE_ID || 'RefArch').trim();
 
@@ -232,6 +259,9 @@ export async function getPromotionCache(
         message: 'SFCC catalog changed — refreshed local cache.',
       };
     }
+    if (options?.trace) {
+      recordCacheTrace(options.trace, entry, 'cache', storage);
+    }
     return {
       cache: entry,
       storage,
@@ -245,6 +275,9 @@ export async function getPromotionCache(
   }
 
   if (expired && options?.allowStale !== false) {
+    if (options?.trace) {
+      recordCacheTrace(options.trace, entry, 'cache', storage);
+    }
     return {
       cache: entry,
       storage,
@@ -267,6 +300,9 @@ export async function getPromotionCache(
     };
   }
 
+  if (options?.trace && entry) {
+    recordCacheTrace(options.trace, entry, 'cache', storage);
+  }
   return { cache: entry, storage, source: 'cache', message: 'Promotions Synced (Cached)' };
 }
 
@@ -291,11 +327,10 @@ export async function patchPromotionInCache(
 
   const next = [...entry.promotions];
   const idx = next.findIndex((p) => String(p.id) === id);
-  if (idx >= 0) {
-    next[idx] = { ...next[idx], ...promo, id };
-  } else {
-    next.push({ ...promo, id });
-  }
+  const merged = idx >= 0 ? { ...next[idx], ...promo, id } : { ...promo, id };
+  if (idx >= 0) next[idx] = merged;
+  else next.push(merged);
+  rememberEnrichedPromotion(merged);
 
   const updated: PromotionSiteCache = {
     ...entry,
@@ -319,6 +354,7 @@ export async function removePromotionFromCache(
 
   const id = promotionId.trim();
   const next = entry.promotions.filter((p) => String(p.id) !== id);
+  forgetEnrichedPromotion(id);
   if (next.length === entry.promotions.length) return;
 
   const updated: PromotionSiteCache = {
@@ -333,17 +369,13 @@ export async function removePromotionFromCache(
   await writePromotionCache(cacheKey, updated);
 }
 
-export async function invalidatePromotionCache(cfg?: Partial<SfccRuntimeConfig>): Promise<void> {
-  await deletePromotionCache(buildPromotionCacheKey(cfg));
-}
-
-/**
- * Chat/agent path: always prefer any local catalog (memory / disk / redis) — never SCAPI on each message.
- * Only hits SFCC when no cache exists anywhere.
- */
 export async function getPromotionCatalogForChat(
-  cfg?: Partial<SfccRuntimeConfig>
+  cfg?: Partial<SfccRuntimeConfig>,
+  options?: { bypassCache?: boolean; trace?: ScapiTraceCollector }
 ): Promise<GetPromotionCacheResult> {
+  if (options?.bypassCache) {
+    return getPromotionCache(cfg, { forceRefresh: true, trace: options.trace });
+  }
   const cacheKey = buildPromotionCacheKey(cfg);
   const { entry, storage } = await readPromotionCache(cacheKey);
   if (entry) {

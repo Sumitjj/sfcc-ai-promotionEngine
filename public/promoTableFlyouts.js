@@ -139,11 +139,19 @@ function isColumnFilterActive(column) {
   return columnFilterSelection[column].size < def.options.length;
 }
 
+function isAnyTableFilterActive() {
+  const search = document.getElementById('searchInput');
+  if (search?.value.trim()) return true;
+  return Object.keys(COLUMN_FILTER_DEFS).some((col) => isColumnFilterActive(col));
+}
+
 function updateColumnFilterIndicators() {
   Object.keys(COLUMN_FILTER_DEFS).forEach((col) => {
     const btn = document.querySelector(`[data-col-filter="${col}"]`);
     if (btn) btn.classList.toggle('th-filter-btn--active', isColumnFilterActive(col));
   });
+  const clearBtn = document.getElementById('clearFiltersBtn');
+  clearBtn?.classList.toggle('is-active', isAnyTableFilterActive());
 }
 
 function openColumnFilterFlyout(event, column) {
@@ -225,6 +233,29 @@ function clearColumnFilter(column) {
     el.checked = false;
   });
   if (typeof renderGrid === 'function') renderGrid();
+}
+
+function resetColumnFilterSelectionDefaults() {
+  columnFilterSelection.class = new Set(['product', 'order', 'shipping']);
+  columnFilterSelection.status = new Set(['live', 'off']);
+  columnFilterSelection.archived = new Set(['yes', 'no']);
+}
+
+function clearAllTableFilters() {
+  if (typeof restoreFullCatalogFromQueryView === 'function') {
+    restoreFullCatalogFromQueryView();
+  }
+  const search = document.getElementById('searchInput');
+  if (search) search.value = '';
+  resetColumnFilterSelectionDefaults();
+  updateColumnFilterIndicators();
+  closeTableFlyouts();
+  if (typeof renderGrid === 'function') {
+    renderGrid._queryMeta = null;
+    renderGrid();
+  }
+  const btn = document.getElementById('clearFiltersBtn');
+  btn?.classList.remove('is-active');
 }
 
 function matchesColumnFilters(p) {

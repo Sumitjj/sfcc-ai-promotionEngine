@@ -14,29 +14,34 @@ async function parseJsonSafe(response) {
   }
 }
 
-async function crudViewPromotion(promotionId) {
-  const res = await fetch('/api/promotions/inspect', {
+function crudPost(path, body) {
+  return fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ promotionId, ...getConfigs() }),
-  });
-  return parseJsonSafe(res);
+    body: JSON.stringify({ ...body, ...getConfigs() }),
+  }).then(parseJsonSafe);
 }
 
-async function crudSavePromotion(promotionInput) {
-  const res = await fetch('/api/promotions/upsert', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ promotion: promotionInput, ...getConfigs() }),
-  });
-  return parseJsonSafe(res);
+function crudGetPromotion(promotionId) {
+  return crudPost('/api/promotions/get', { promotionId });
 }
 
-async function crudRemovePromotion(promotionId) {
-  const res = await fetch('/api/promotions/delete', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ promotionId, ...getConfigs() }),
-  });
-  return parseJsonSafe(res);
+function crudGetDiscountRule(promotionId) {
+  return crudPost('/api/promotions/discount-rule', { promotionId });
+}
+
+function crudGetCampaign(promotionId, campaignId) {
+  return crudPost('/api/promotions/campaign', { promotionId, campaignId });
+}
+
+function crudGetCoupons(couponIds) {
+  return crudPost('/api/promotions/coupons', { couponIds });
+}
+
+function crudSavePromotion(promotionInput) {
+  return crudPost('/api/promotions/upsert', { promotion: promotionInput });
+}
+
+function crudRemovePromotion(promotionId) {
+  return crudPost('/api/promotions/delete', { promotionId });
 }

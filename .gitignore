@@ -1,6 +1,5 @@
 node_modules
 dist
 .env
-data/uploads/*
-!data/uploads/.gitkeep
 data/promo-cache/
+data/chat-sessions/

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createClient, type RedisClientType } from 'redis';
-import { PromotionRecord } from './scapiClient';
+import { PromotionRecord } from './scapiClient.js';
 
 export type PromotionCacheStorage = 'redis' | 'disk' | 'memory' | 'none';
 
@@ -114,14 +114,6 @@ async function writeDiskCache(cacheKey: string, entry: PromotionSiteCache): Prom
   }
 }
 
-async function deleteDiskCache(cacheKey: string): Promise<void> {
-  try {
-    await fs.unlink(diskCacheFilePath(cacheKey));
-  } catch {
-    /* ignore */
-  }
-}
-
 /**
  * Read order: in-memory → Redis → local disk (survives restart when Redis is down).
  */
@@ -181,17 +173,4 @@ export async function writePromotionCache(
   }
 
   return diskOk ? 'disk' : 'memory';
-}
-
-export async function deletePromotionCache(cacheKey: string): Promise<void> {
-  memoryStore.delete(cacheKey);
-  await deleteDiskCache(cacheKey);
-  const redis = await getRedisClient();
-  if (redis) {
-    try {
-      await redis.del(cacheKey);
-    } catch {
-      /* ignore */
-    }
-  }
 }

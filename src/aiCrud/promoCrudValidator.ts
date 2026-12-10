@@ -2,7 +2,7 @@ import {
   PromotionClass,
   PromotionExclusivity,
   UpsertPromotionInput,
-} from '../scapiClient';
+} from '../scapiClient.js';
 
 export interface ValidationOutcome {
   valid: boolean;
@@ -208,12 +208,10 @@ export function validateUpsertRequest(
     /\b(enable|enabled|disable|disabled|active|inactive)\b/.test(promptText);
 
   const classProvided =
-    args.explicitClass === true &&
     ALLOWED_CLASSES.has(rawClass as PromotionClass) &&
     hasClassKeywordInPrompt;
 
   const enabledProvided =
-    args.explicitEnabled === true &&
     typeof args.enabled === 'boolean' &&
     hasStatusKeywordInPrompt;
 

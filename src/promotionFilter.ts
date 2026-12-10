@@ -1,21 +1,27 @@
-import { PromotionRecord, searchPromotions, getPromotionById } from './scapiClient';
-import { SfccRuntimeConfig } from './auth';
-import { ScapiCallRecord, ScapiTraceCollector } from './scapiTrace';
-import { PromotionSiteCache } from './promoCacheStore';
+import { PromotionRecord, searchPromotions, getPromotionById } from './scapiClient.js';
+import { SfccRuntimeConfig } from './auth.js';
+import { ScapiCallRecord, ScapiTraceCollector } from './scapiTrace.js';
+import { PromotionSiteCache } from './promoCacheStore.js';
 import {
   findPromotionInCache,
   recordCacheTrace,
-} from './promoCacheService';
+} from './promoCacheService.js';
 import {
   collectCustomAttributeCatalog,
   resolveCustomFiltersAgainstCatalog,
-} from './promoAttributeCatalog';
+} from './promoAttributeCatalog.js';
 
 export type CustomAttributeOperator =
   | 'equals'
-  | 'contains'
-  | 'exists'
   | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'starts_with'
+  | 'ends_with'
+  | 'before'
+  | 'after'
+  | 'between'
+  | 'exists'
   | 'not_exists'
   | 'true_only'
   | 'false_only'
@@ -26,10 +32,17 @@ export interface CustomAttributeFilter {
   attribute: string;
   operator: CustomAttributeOperator;
   value?: string | boolean | number;
+  valueTo?: string;
   resolvedKey?: string;
   valueKind?: 'boolean' | 'string' | 'number';
   resolvedScore?: number;
   catalogSampleValues?: string[];
+}
+
+export interface PromotionSort {
+  field: string;
+  direction: 'asc' | 'desc';
+  resolvedKey?: string;
 }
 
 export interface PromotionListIntent {
@@ -41,6 +54,9 @@ export interface PromotionListIntent {
   customAttributeFilters?: CustomAttributeFilter[];
   archivedFilter?: 'all' | 'archived' | 'not_archived';
   emphasis?: 'count' | 'table';
+  /** How status, class, and attribute clauses combine. Defaults to and. */
+  match?: 'and' | 'or';
+  sort?: PromotionSort;
 }
 
 export interface FilteredPromotionSearchResult {
@@ -225,6 +241,12 @@ function matchesCustomFilter(promo: PromotionRecord, filter: CustomAttributeFilt
     case 'equals':
     case 'not_equals':
     case 'contains':
+    case 'not_contains':
+    case 'starts_with':
+    case 'ends_with':
+    case 'before':
+    case 'after':
+    case 'between':
       break;
     default: {
       const _exhaustive: never = filter.operator;
@@ -262,9 +284,29 @@ function matchesCustomFilter(promo: PromotionRecord, filter: CustomAttributeFilt
       return actualStr !== expectedStr;
     case 'contains':
       return actualStr.includes(expectedStr);
+    case 'not_contains':
+      return !actualStr.includes(expectedStr);
+    case 'starts_with':
+      return actualStr.startsWith(expectedStr);
+    case 'ends_with':
+      return actualStr.endsWith(expectedStr);
+    case 'before':
+    case 'after':
+    case 'between':
+      return matchesDateText(actualStr, filter.operator, expectedStr, String(filter.valueTo ?? ''));
     default:
       return false;
   }
+}
+
+function matchesDateText(actual: string, operator: 'before' | 'after' | 'between', startText: string, endText: string): boolean {
+  const actualTime = Date.parse(actual);
+  const start = Date.parse(startText);
+  const end = Date.parse(endText);
+  if (Number.isNaN(actualTime) || Number.isNaN(start)) return false;
+  if (operator === 'before') return actualTime < start;
+  if (operator === 'after') return actualTime > start;
+  return !Number.isNaN(end) && actualTime >= start && actualTime <= end;
 }
 
 function matchesTextSearch(promo: PromotionRecord, text: string): boolean {
@@ -304,10 +346,14 @@ export function applyPromotionFilters(
       (archivedFilter === 'archived' && isArchived) ||
       (archivedFilter === 'not_archived' && !isArchived);
 
-    const okCustom = customFilters.every((f) => matchesCustomFilter(p, f));
-    const okText = matchesTextSearch(p, intent.textSearch ?? '');
-
-    return okStatus && okClass && okArchived && okCustom && okText;
+    const clauses: boolean[] = [];
+    if (statusFilter !== 'all') clauses.push(okStatus);
+    if (classFilter !== 'all') clauses.push(okClass);
+    if (archivedFilter !== 'all') clauses.push(okArchived);
+    for (const filter of customFilters) clauses.push(matchesCustomFilter(p, filter));
+    if ((intent.textSearch ?? '').trim()) clauses.push(matchesTextSearch(p, intent.textSearch ?? ''));
+    if (!clauses.length) return true;
+    return intent.match === 'or' ? clauses.some(Boolean) : clauses.every(Boolean);
   });
 }
 
@@ -508,13 +554,4 @@ export async function searchAndFilterPromotions(
     attributeCatalog: catalog,
     cacheVersion,
   };
-}
-
-export function summarizeCustomAttributesForPromo(promo: PromotionRecord): Record<string, string> {
-  const attrs = getCustomAttributes(promo);
-  const summary: Record<string, string> = {};
-  for (const [k, v] of Object.entries(attrs)) {
-    summary[k] = coerceComparable(v);
-  }
-  return summary;
 }

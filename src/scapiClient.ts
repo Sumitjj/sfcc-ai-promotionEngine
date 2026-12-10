@@ -1,5 +1,7 @@
-import { getAccessToken, SfccRuntimeConfig } from './auth';
-import { ScapiTraceCollector, summarizeScapiResponse } from './scapiTrace';
+import { getAccessToken, SfccRuntimeConfig } from './auth.js';
+import { externalFetch } from './httpError.js';
+import { toScapiPromotionDocument } from './scapiPromotionDocument.js';
+import { ScapiTraceCollector, bodyForScapiTrace } from './scapiTrace.js';
 
 export type PromotionClass = 'product' | 'order' | 'shipping';
 export type PromotionExclusivity = 'no' | 'class' | 'global';
@@ -7,6 +9,16 @@ export type PromotionExclusivity = 'no' | 'class' | 'global';
 export interface LocalizedText {
   default?: string;
   [locale: string]: string | undefined;
+}
+
+export interface PromotionAssignmentInformation {
+  active?: boolean;
+  enabled?: boolean;
+  campaignId?: string;
+  scheduleType?: string;
+  schedule?: Record<string, unknown>;
+  activeCampaignAssignments?: Record<string, unknown>[];
+  [key: string]: unknown;
 }
 
 export interface PromotionRecord {
@@ -19,6 +31,13 @@ export interface PromotionRecord {
   exclusivity?: PromotionExclusivity;
   calloutMsg?: LocalizedText | string;
   currency?: string;
+  currencyCode?: string;
+  creationDate?: string;
+  lastModified?: string;
+  disableGloballyExcluded?: boolean;
+  assignmentInformation?: PromotionAssignmentInformation;
+  tags?: unknown[];
+  /** App-only UI helper — not returned by SCAPI getPromotion. */
   discountSummary?: string;
   [key: string]: unknown;
 }
@@ -48,6 +67,10 @@ export interface SearchPromotionsOptions {
 }
 
 export interface GetPromotionOptions {
+  trace?: ScapiTraceCollector;
+}
+
+export interface MutationPromotionOptions {
   trace?: ScapiTraceCollector;
 }
 
@@ -98,7 +121,8 @@ export async function searchPromotions(
   cfg?: Partial<SfccRuntimeConfig>,
   options?: SearchPromotionsOptions
 ): Promise<SearchPromotionsResult> {
-  const token = await getAccessToken(cfg);
+  const trace = options?.trace;
+  const token = await getAccessToken(cfg, trace);
   const { baseUrl, siteId } = getBase(cfg);
 
   const allHits: PromotionRecord[] = [];
@@ -121,7 +145,7 @@ export async function searchPromotions(
 
     const url = `${baseUrl}/promotions?siteId=${encodeURIComponent(siteId)}`;
     const started = Date.now();
-    const res = await fetch(url, {
+    const res = await externalFetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -144,7 +168,7 @@ export async function searchPromotions(
       status: res.status,
       ok: res.ok,
       durationMs: Date.now() - started,
-      responseBody: res.ok ? summarizeScapiResponse('POST', url, data) : undefined,
+      responseBody: res.ok ? bodyForScapiTrace(trace, 'POST', url, data) : undefined,
       error: res.ok ? undefined : errText,
     });
 
@@ -189,6 +213,80 @@ export async function fetchPromotionSearchMeta(
   return { total: result.total, hits: result.hits };
 }
 
+/**
+ * getPromotionDiscountRule response.
+ * https://developer.salesforce.com/docs/commerce/commerce-api/references/promotions?meta=getPromotionDiscountRule
+ */
+export interface PromotionDiscountRuleDocument {
+  promotionRule?: Record<string, unknown>;
+  qualifyingProducts?: Record<string, unknown>;
+  discountedProducts?: Record<string, unknown>;
+  excludedProducts?: Record<string, unknown>;
+  paymentMethodQualifiers?: { methodIds?: string[] };
+  [key: string]: unknown;
+}
+
+export interface PromotionDiscountRuleResult {
+  ok: boolean;
+  status: number;
+  body?: PromotionDiscountRuleDocument;
+  error?: string;
+}
+
+/**
+ * GET /promotions/{id}/discount-rule?siteId={siteId}
+ * https://developer.salesforce.com/docs/commerce/commerce-api/references/promotions?meta=getPromotionDiscountRule
+ */
+export async function getPromotionDiscountRule(
+  promotionId: string,
+  cfg?: Partial<SfccRuntimeConfig>,
+  options?: GetPromotionOptions
+): Promise<PromotionDiscountRuleResult> {
+  const cleanId = String(promotionId ?? '').trim();
+  if (!cleanId) {
+    throw new Error('promotionId is required.');
+  }
+
+  const trace = options?.trace;
+  const token = await getAccessToken(cfg, trace);
+  const { baseUrl, siteId } = getBase(cfg);
+  const url = `${baseUrl}/promotions/${promotionId}/discount-rule?siteId=${siteId}`;
+  const started = Date.now();
+  const res = await externalFetch(url, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
+  });
+
+  const text = await res.text();
+  let parsed: PromotionDiscountRuleDocument | undefined;
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as PromotionDiscountRuleDocument;
+    } catch {
+      parsed = undefined;
+    }
+  }
+
+  trace?.add({
+    label: `getPromotionDiscountRule ${cleanId}`,
+    method: 'GET',
+    url,
+    status: res.status,
+    ok: res.ok,
+    durationMs: Date.now() - started,
+    responseBody: res.ok ? bodyForScapiTrace(trace, 'GET', url, parsed ?? {}) : undefined,
+    error: res.ok ? undefined : text,
+  });
+
+  if (!res.ok) {
+    return { ok: false, status: res.status, error: text || `HTTP ${res.status}` };
+  }
+  return { ok: true, status: res.status, body: parsed ?? {} };
+}
+
 export async function getPromotionById(
   promotionId: string,
   cfg?: Partial<SfccRuntimeConfig>,
@@ -199,12 +297,13 @@ export async function getPromotionById(
     throw new Error('promotionId is required.');
   }
 
-  const token = await getAccessToken(cfg);
+  const trace = options?.trace;
+  const token = await getAccessToken(cfg, trace);
   const { baseUrl, siteId } = getBase(cfg);
 
   const url = `${baseUrl}/promotions/${encodeURIComponent(cleanId)}?siteId=${encodeURIComponent(siteId)}`;
   const started = Date.now();
-  const res = await fetch(url, {
+  const res = await externalFetch(url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -214,9 +313,10 @@ export async function getPromotionById(
   const errText = res.ok ? '' : await res.text();
   let parsed: PromotionRecord | undefined;
   if (res.ok) {
-    parsed = (await res.json()) as PromotionRecord;
+    parsed = toScapiPromotionDocument((await res.json()) as PromotionRecord);
   }
 
+  const scapiBody = parsed ?? undefined;
   options?.trace?.add({
     label: `getPromotion ${cleanId}`,
     method: 'GET',
@@ -224,7 +324,8 @@ export async function getPromotionById(
     status: res.status,
     ok: res.ok,
     durationMs: Date.now() - started,
-    responseBody: res.ok && parsed ? summarizeScapiResponse('GET', url, parsed) : undefined,
+    responseBody:
+      res.ok && scapiBody ? bodyForScapiTrace(trace, 'GET', url, scapiBody) : undefined,
     error: res.ok ? undefined : errText,
   });
 
@@ -232,7 +333,7 @@ export async function getPromotionById(
     throw new Error(`SCAPI getPromotion failed (${res.status}): ${errText}`);
   }
 
-  return parsed as PromotionRecord;
+  return scapiBody as PromotionRecord;
 }
 
 /**
@@ -241,9 +342,11 @@ export async function getPromotionById(
  */
 export async function upsertPromotion(
   input: UpsertPromotionInput,
-  cfg?: Partial<SfccRuntimeConfig>
+  cfg?: Partial<SfccRuntimeConfig>,
+  options?: MutationPromotionOptions
 ): Promise<PromotionRecord> {
-  const token = await getAccessToken(cfg);
+  const trace = options?.trace;
+  const token = await getAccessToken(cfg, trace);
   const { baseUrl, siteId: defaultSite } = getBase(cfg);
   const siteId = (input.siteId || defaultSite).trim();
 
@@ -283,19 +386,41 @@ export async function upsertPromotion(
     payload.calloutMsg = { default: calloutText };
   }
 
-  const res = await fetch(
-    `${baseUrl}/promotions/${encodeURIComponent(id)}?siteId=${encodeURIComponent(siteId)}`,
-    {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+  const url = `${baseUrl}/promotions/${encodeURIComponent(id)}?siteId=${encodeURIComponent(siteId)}`;
+  const started = Date.now();
+  const res = await externalFetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
 
   const text = await res.text();
+  let parsedBody: unknown;
+  if (text) {
+    try {
+      parsedBody = JSON.parse(text);
+    } catch {
+      parsedBody = text;
+    }
+  }
+
+  trace?.add({
+    label: `upsertPromotion ${id}`,
+    method: 'PUT',
+    url,
+    requestBody: payload,
+    status: res.status,
+    ok: res.ok,
+    durationMs: Date.now() - started,
+    responseBody: res.ok
+      ? bodyForScapiTrace(trace, 'PUT', url, parsedBody ?? { _note: 'Empty response body' })
+      : undefined,
+    error: res.ok ? undefined : text,
+  });
+
   if (!res.ok) {
     throw new Error(`SCAPI createPromotion (PUT) failed (${res.status}): ${text}`);
   }
@@ -314,7 +439,7 @@ export async function upsertPromotion(
     };
   }
 
-  const parsed = JSON.parse(text) as PromotionRecord;
+  const parsed = parsedBody as PromotionRecord;
   return {
     ...parsed,
     id: String(parsed.id || id),
@@ -324,28 +449,52 @@ export async function upsertPromotion(
 
 export async function deletePromotion(
   promotionId: string,
-  cfg?: Partial<SfccRuntimeConfig>
+  cfg?: Partial<SfccRuntimeConfig>,
+  options?: MutationPromotionOptions
 ): Promise<{ deleted: boolean; id: string }> {
   const cleanId = String(promotionId ?? '').trim();
   if (!cleanId) {
     throw new Error('promotionId is required.');
   }
 
-  const token = await getAccessToken(cfg);
+  const trace = options?.trace;
+  const token = await getAccessToken(cfg, trace);
   const { baseUrl, siteId } = getBase(cfg);
 
-  const res = await fetch(
-    `${baseUrl}/promotions/${encodeURIComponent(cleanId)}?siteId=${encodeURIComponent(siteId)}`,
-    {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+  const url = `${baseUrl}/promotions/${encodeURIComponent(cleanId)}?siteId=${encodeURIComponent(siteId)}`;
+  const started = Date.now();
+  const res = await externalFetch(url, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const errText = res.ok ? '' : await res.text();
+  const successBody = res.ok ? await res.text() : '';
+  let parsedBody: unknown = successBody;
+  if (successBody) {
+    try {
+      parsedBody = JSON.parse(successBody);
+    } catch {
+      parsedBody = successBody;
     }
-  );
+  } else if (res.ok) {
+    parsedBody = { deleted: true, id: cleanId };
+  }
+
+  trace?.add({
+    label: `deletePromotion ${cleanId}`,
+    method: 'DELETE',
+    url,
+    status: res.status,
+    ok: res.ok,
+    durationMs: Date.now() - started,
+    responseBody: res.ok ? bodyForScapiTrace(trace, 'DELETE', url, parsedBody) : undefined,
+    error: res.ok ? undefined : errText,
+  });
 
   if (!res.ok) {
-    const errText = await res.text();
     throw new Error(`SCAPI deletePromotion (DELETE) failed (${res.status}): ${errText}`);
   }
 

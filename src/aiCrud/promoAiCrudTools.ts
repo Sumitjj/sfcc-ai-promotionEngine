@@ -1,69 +1,75 @@
 import { FunctionDeclaration, Type } from '@google/genai';
-import { SfccRuntimeConfig } from '../auth';
+import { SfccRuntimeConfig } from '../auth.js';
+import { ScapiTraceCollector } from '../scapiTrace.js';
+import { toScapiPromotionDocument } from '../scapiPromotionDocument.js';
 import {
   deletePromotion,
   getPromotionById,
   upsertPromotion,
-} from '../scapiClient';
+} from '../scapiClient.js';
 import {
   NaturalUpsertArgs,
   validateDeleteRequest,
   validateReadRequest,
   validateUpsertRequest,
-} from './promoCrudValidator';
+} from './promoCrudValidator.js';
 import {
-  CustomAttributeFilter,
   PromotionCatalogContext,
-  searchAndFilterPromotions,
-  summarizeCustomAttributesForPromo,
-} from '../promotionFilter';
+} from '../promotionFilter.js';
+import {
+  CustomAttributeCriterion,
+  describeQueryDecision,
+  normalizePromotion,
+  queryPromotions,
+  StructuredPromotionQuery,
+} from '../promoQueryEngine.js';
 import {
   findPromotionInCache,
   patchPromotionInCache,
   removePromotionFromCache,
-} from '../promoCacheService';
+} from '../promoCacheService.js';
 
 export const AI_CRUD_TOOLS: FunctionDeclaration[] = [
   {
-    name: 'ai_read_promotions',
+    name: 'search_sfcc_promotions',
     description:
-      'List promotions with optional status/class filters, or inspect a single promotion by promotionId.',
+      'Search the SFCC promotion catalog with structured filters. The server matches promotions deterministically and returns normalized summaries, counts, and near-matches. Map user hints such as VIP, free shipping, or a custom flag into query, enabled, promotionClass, activeOnDate, or customAttributes. Do not invent c_* keys; if unsure, call this tool with a query and then use discoveredCustomAttributeKeys from the response.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         promotionId: {
           type: Type.STRING,
-          description: 'Optional exact promotion ID to fetch full details for one promotion',
+          description: 'Optional exact promotion ID when the user wants one promotion inspected',
         },
-        statusFilter: {
+        query: {
           type: Type.STRING,
-          enum: ['all', 'enabled', 'disabled'],
-          description: 'Filter list by enabled status',
+          description: 'Optional keyword, promotion ID fragment, or name hint',
         },
-        classFilter: {
+        enabled: {
+          type: Type.BOOLEAN,
+          description: 'Optional active (true) or inactive (false) status',
+        },
+        promotionClass: {
           type: Type.STRING,
-          enum: ['all', 'product', 'order', 'shipping'],
-          description: 'Filter list by promotion class',
+          enum: ['PRODUCT', 'ORDER', 'SHIPPING', 'product', 'order', 'shipping'],
+          description: 'Optional promotion class',
         },
-        textSearch: {
+        activeOnDate: {
           type: Type.STRING,
-          description: 'Optional free-text match on ID, name, or c_* attribute values',
+          description: 'Optional ISO date. Keeps promotions whose startDate/endDate include this day. Missing dates stay eligible.',
         },
-        customAttributeFilters: {
+        customAttributes: {
           type: Type.ARRAY,
           description:
-            'Optional filters on promotion custom attributes (c_*). Applied server-side after SCAPI fetch.',
+            'Optional custom attribute filters. Use key names from the catalog (usually c_*). Operators: equals, contains, exists.',
           items: {
             type: Type.OBJECT,
             properties: {
-              attribute: { type: Type.STRING, description: 'Custom attribute id, e.g. c_campaignType' },
-              operator: {
-                type: Type.STRING,
-                enum: ['equals', 'contains', 'exists', 'not_equals'],
-              },
-              value: { type: Type.STRING, description: 'Value when operator is equals, contains, or not_equals' },
+              key: { type: Type.STRING, description: 'Attribute key, for example c_customerSegment' },
+              operator: { type: Type.STRING, enum: ['equals', 'contains', 'exists'] },
+              value: { type: Type.STRING, description: 'Comparison value for equals or contains' },
             },
-            required: ['attribute', 'operator'],
+            required: ['key', 'operator'],
           },
         },
       },
@@ -132,9 +138,11 @@ export async function runValidatedAiCrudTool(
   name: string,
   args: Record<string, unknown>,
   sfccConfig?: Partial<SfccRuntimeConfig>,
-  catalogContext?: PromotionCatalogContext
+  catalogContext?: PromotionCatalogContext,
+  trace?: ScapiTraceCollector,
+  options?: { allowCacheRead?: boolean }
 ): Promise<unknown> {
-  if (name === 'ai_read_promotions') {
+  if (name === 'search_sfcc_promotions' || name === 'ai_read_promotions') {
     const hasId = typeof args.promotionId === 'string' && args.promotionId.trim().length > 0;
     if (hasId) {
       const check = validateReadRequest(args.promotionId);
@@ -144,56 +152,51 @@ export async function runValidatedAiCrudTool(
           errors: check.errors,
         };
       }
+      const allowCacheRead = options?.allowCacheRead !== false;
       const cached =
-        catalogContext?.cache &&
-        findPromotionInCache(catalogContext.cache, check.promotionId);
-      const promo = cached ?? (await getPromotionById(check.promotionId, sfccConfig));
+        allowCacheRead && catalogContext?.cache
+          ? findPromotionInCache(catalogContext.cache, check.promotionId)
+          : undefined;
+      if (cached && trace) {
+        trace.add({
+          label: `getPromotion ${check.promotionId} (cache)`,
+          method: 'CACHE',
+          url: 'promo-cache://catalog',
+          status: 200,
+          ok: true,
+          durationMs: 0,
+          responseBody: toScapiPromotionDocument(cached),
+        });
+      }
+      const promo = toScapiPromotionDocument(
+        cached ?? (await getPromotionById(check.promotionId, sfccConfig, { trace }))
+      );
+      const normalized = normalizePromotion(promo);
       return {
         status: 'ok',
-        promotion: promo,
         dataSource: cached ? 'cache' : 'scapi',
+        exactMatchCount: 1,
+        exactMatches: [normalized],
+        nearMatches: [],
+        explorerPromotionIds: [normalized.id],
+        guidance: `Cite promotion ${normalized.id} only from this payload.`,
       };
     }
 
-    const customFilters = Array.isArray(args.customAttributeFilters)
-      ? (args.customAttributeFilters as CustomAttributeFilter[])
-      : undefined;
-
-    const search = await searchAndFilterPromotions(
-      {
-        kind: 'list',
-        statusFilter: (String(args.statusFilter || 'all') as 'all' | 'enabled' | 'disabled'),
-        classFilter: (String(args.classFilter || 'all') as
-          | 'all'
-          | 'product'
-          | 'order'
-          | 'shipping'),
-        textSearch: typeof args.textSearch === 'string' ? args.textSearch : undefined,
-        customAttributeFilters: customFilters,
-      },
-      sfccConfig,
-      undefined,
-      catalogContext
-    );
-
+    const records = catalogContext?.cache?.promotions ?? [];
+    const decision = queryPromotions(records, structuredQueryFromArgs(args));
     return {
       status: 'ok',
-      totalInSite: search.totalInSite,
-      returnedCount: search.returnedCount,
-      appliedVia: search.appliedVia,
-      dataSource: search.dataSource,
-      promotions: search.promotions.map((p) => ({
-        id: p.id,
-        name:
-          typeof p.name === 'string'
-            ? p.name
-            : p.name?.default || '(no display name)',
-        class: p.promotionClass || 'unknown',
-        enabled: Boolean(p.enabled),
-        searchable: typeof p.searchable === 'boolean' ? p.searchable : undefined,
-        archived: Boolean(p.archived),
-        customAttributes: summarizeCustomAttributesForPromo(p),
-      })),
+      dataSource: catalogContext?.cacheSource === 'refreshed' ? 'scapi' : 'cache',
+      totalInCatalog: decision.totalInCatalog,
+      exactMatchCount: decision.exactMatchCount,
+      truncated: decision.truncated,
+      exactMatches: decision.exactMatches,
+      nearMatches: decision.nearMatches,
+      discoveredCustomAttributeKeys: decision.discoveredCustomAttributeKeys,
+      matchedAttributeKeys: decision.matchedAttributeKeys,
+      explorerPromotionIds: decision.exactRecords.map((promo) => String(promo.id)),
+      guidance: describeQueryDecision(decision),
     };
   }
 
@@ -216,7 +219,7 @@ export async function runValidatedAiCrudTool(
       ...(sanitized.siteId ? { siteId: sanitized.siteId } : {}),
     };
 
-    const saved = await upsertPromotion(sanitized, mergedConfig);
+    const saved = await upsertPromotion(sanitized, mergedConfig, { trace });
     await patchPromotionInCache(mergedConfig, saved);
     return {
       status: 'ok',
@@ -236,10 +239,49 @@ export async function runValidatedAiCrudTool(
       };
     }
 
-    const deleted = await deletePromotion(check.promotionId, sfccConfig);
+    const deleted = await deletePromotion(check.promotionId, sfccConfig, { trace });
     await removePromotionFromCache(sfccConfig, deleted.id);
     return { status: 'ok', ...deleted };
   }
 
   return { status: 'error', error: `Unsupported AI CRUD tool: ${name}` };
+}
+
+function structuredQueryFromArgs(args: Record<string, unknown>): StructuredPromotionQuery {
+  const customAttributes: CustomAttributeCriterion[] = [];
+  if (Array.isArray(args.customAttributes)) {
+    for (const item of args.customAttributes) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const key = String(row.key ?? row.attribute ?? '').trim();
+      const operator = String(row.operator ?? 'equals');
+      if (!key) continue;
+      if (operator !== 'equals' && operator !== 'contains' && operator !== 'exists') continue;
+      customAttributes.push({
+        key,
+        operator,
+        value: row.value as CustomAttributeCriterion['value'],
+      });
+    }
+  }
+
+  const classRaw = String(args.promotionClass ?? args.classFilter ?? '').trim().toLowerCase();
+  const promotionClass =
+    classRaw === 'product' || classRaw === 'order' || classRaw === 'shipping' ? classRaw : undefined;
+  const enabled =
+    typeof args.enabled === 'boolean'
+      ? args.enabled
+      : args.statusFilter === 'enabled'
+        ? true
+        : args.statusFilter === 'disabled'
+          ? false
+          : undefined;
+
+  return {
+    query: String(args.query ?? args.textSearch ?? '').trim() || undefined,
+    enabled,
+    promotionClass,
+    customAttributes: customAttributes.length ? customAttributes : undefined,
+    activeOnDate: typeof args.activeOnDate === 'string' ? args.activeOnDate : undefined,
+  };
 }
