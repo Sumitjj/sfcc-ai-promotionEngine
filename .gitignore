@@ -3,3 +3,5 @@ dist
 .env
 data/promo-cache/
 data/chat-sessions/
+launch.json
+tasks.json

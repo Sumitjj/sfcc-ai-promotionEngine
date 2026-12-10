@@ -332,10 +332,9 @@ async function loadPromotions({ forceRefresh = false, verifyVersion = false } = 
   const badge = document.getElementById('targetBadge');
   if (badge) badge.textContent = `${cfg.siteId} · ${cfg.orgId}`;
   const refreshing = forceRefresh || !isCacheEnabled();
-  setStatus(refreshing ? 'Syncing promotions…' : 'Loading promotions…', 'busy');
+  setStatus(refreshing ? 'Syncing promotions' : 'Loading promotions', 'busy');
   beginCatalogLoad(
     refreshing ? 'Syncing promotions' : 'Loading promotions',
-    refreshing ? 'Checking Salesforce for promotion changes' : 'Reading the saved catalog'
   );
   try {
     const res = await fetch('/api/promotions/list', {
@@ -358,7 +357,7 @@ async function loadPromotions({ forceRefresh = false, verifyVersion = false } = 
 
 async function fetchUpdatedPromotions() {
   const cfg = getConfigs().sfccConfig;
-  setStatus('Loading promotions...', 'busy');
+  setStatus('Loading promotions', 'busy');
   beginCatalogLoad('Fetching updates', 'Comparing the catalog with Salesforce');
   try {
     const res = await fetch('/api/promotions/fetch-updated', {
@@ -398,14 +397,84 @@ function statusBadge(enabled) {
   if (enabled) {
     return '<span class="status-chip status-chip--live"><span class="status-chip__dot"></span>Live</span>';
   }
-  return '<span class="status-chip status-chip--off"><span class="status-chip__dot"></span>Disabled</span>';
+  return '<span class="status-chip status-chip--off"><span class="status-chip__dot"></span>Offline</span>';
 }
 
-function archiveBadge(archived) {
-  if (archived) {
-    return '<span class="archive-chip archive-chip--yes">Archived</span>';
+function exclusivityBadge(value) {
+  const key = String(value || 'no').toLowerCase();
+  const labels = { no: 'No', class: 'Class', global: 'Global' };
+  const label = labels[key] || key;
+  return `<span class="exclusivity-chip exclusivity-chip--${escapeGridHtml(key)}">${escapeGridHtml(label)}</span>`;
+}
+
+function assignmentLabel(promo) {
+  const names = [];
+  const add = (value) => {
+    const clean = String(value || '').trim();
+    if (clean && !names.includes(clean)) names.push(clean);
+  };
+  const assignment = promo?.assignmentInformation;
+  if (assignment && typeof assignment === 'object') {
+    add(assignment.campaignId);
+    if (Array.isArray(assignment.activeCampaignAssignments)) {
+      assignment.activeCampaignAssignments.forEach((row) => add(row?.campaignId));
+    }
   }
-  return '<span class="archive-chip archive-chip--no">Active record</span>';
+  add(promo?.campaignId);
+  return names.join(', ');
+}
+
+function catalogCustomKeys(promotions) {
+  const keys = new Set();
+  promotions.forEach((promo) => {
+    Object.keys(promo).forEach((key) => {
+      if (!key.startsWith('c_')) return;
+      const value = promo[key];
+      if (value == null || value === '') return;
+      keys.add(key);
+    });
+  });
+  return [...keys].sort();
+}
+
+function customAttributeText(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object' && value.default != null) return String(value.default);
+  return '';
+}
+
+function syncCatalogColumns(keys) {
+  const table = document.querySelector('.promo-table');
+  if (!table) return;
+  const colgroup = table.querySelector('colgroup');
+  const head = table.querySelector('thead tr');
+  colgroup?.querySelectorAll('[data-dynamic-col]').forEach((el) => el.remove());
+  head?.querySelectorAll('[data-dynamic-col]').forEach((el) => el.remove());
+  const actionsCol = colgroup?.querySelector('.col-actions');
+  const actionsTh = head?.querySelector('.col-actions');
+  keys.forEach((key) => {
+    const label = typeof labelForAttrKey === 'function' ? labelForAttrKey(key) : key;
+    const col = document.createElement('col');
+    col.className = 'col-custom';
+    col.dataset.dynamicCol = key;
+    if (actionsCol) colgroup.insertBefore(col, actionsCol);
+    else colgroup?.appendChild(col);
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.className = 'col-custom';
+    th.dataset.dynamicCol = key;
+    th.title = key;
+    th.textContent = label;
+    if (actionsTh) head.insertBefore(th, actionsTh);
+    else head?.appendChild(th);
+  });
+}
+
+function catalogColumnCount() {
+  return document.querySelectorAll('.promo-table thead th').length || 7;
 }
 
 function escapeGridHtml(str) {
@@ -440,11 +509,17 @@ function updatePromoGridMeta(shown, total, queryMeta) {
   meta.textContent = `Showing ${shown} of ${total} promotions (filtered)`;
 }
 
-function promotionRowHtml(p) {
+function promotionRowHtml(p, customKeys) {
   const nameStr = typeof p.name === 'string' ? p.name : p.name?.default || '(no display name)';
   const safeId = escapeGridHtml(p.id);
   const safeJs = String(p.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const safeName = escapeGridHtml(nameStr);
+  const campaign = assignmentLabel(p);
+  const customCells = (customKeys || []).map((key) => {
+    const text = customAttributeText(p[key]);
+    const shown = text ? escapeGridHtml(text) : '<span class="cell-muted">—</span>';
+    return `<td class="col-custom" title="${text ? escapeGridHtml(text) : ''}">${shown}</td>`;
+  }).join('');
   return `
     <tr class="promo-row">
       <td class="col-id">
@@ -455,7 +530,9 @@ function promotionRowHtml(p) {
       </td>
       <td class="col-class">${classBadge(p.promotionClass)}</td>
       <td class="col-status">${statusBadge(p.enabled)}</td>
-      <td class="col-archived">${archiveBadge(p.archived)}</td>
+      <td class="col-exclusivity">${exclusivityBadge(p.exclusivity)}</td>
+      <td class="col-assignment" title="${escapeGridHtml(campaign)}">${campaign ? escapeGridHtml(campaign) : '<span class="cell-muted">—</span>'}</td>
+      ${customCells}
       <td class="col-actions">${renderPromoActionButtons(p)}</td>
     </tr>`;
 }
@@ -475,13 +552,16 @@ function renderGrid() {
     updateColumnFilterIndicators();
   }
 
+  const customKeys = catalogCustomKeys(allPromotions);
+  syncCatalogColumns(customKeys);
+  const colSpan = catalogColumnCount();
   const queryMeta = renderGrid._queryMeta;
   updatePromoGridMeta(filtered.length, allPromotions.length, queryMeta);
 
   if (allPromotions.length === 0) {
     tbody.innerHTML = `
       <tr class="promo-table-empty">
-        <td colspan="6">
+        <td colspan="${colSpan}">
           <div class="promo-empty-state">
             <p class="promo-empty-state__title">No promotions loaded</p>
             <p class="promo-empty-state__text">Use <strong>Sync</strong> to pull the catalog from SFCC.</p>
@@ -494,7 +574,7 @@ function renderGrid() {
   if (filtered.length === 0) {
     tbody.innerHTML = `
       <tr class="promo-table-empty">
-        <td colspan="6">
+        <td colspan="${colSpan}">
           <div class="promo-empty-state">
             <p class="promo-empty-state__title">No matches</p>
             <p class="promo-empty-state__text">Try clearing search or broadening your filters.</p>
@@ -504,7 +584,34 @@ function renderGrid() {
     return;
   }
 
-  tbody.innerHTML = filtered.map(promotionRowHtml).join('');
+  tbody.innerHTML = filtered.map((promo) => promotionRowHtml(promo, customKeys)).join('');
+}
+
+function resizeChatInput(input) {
+  input.style.height = 'auto';
+  const next = Math.min(input.scrollHeight, 160);
+  input.style.height = `${next}px`;
+  input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden';
+}
+
+function wireChatComposer() {
+  const input = document.getElementById('chatInput');
+  if (!input) return;
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    if (event.shiftKey) {
+      event.preventDefault();
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      input.value = `${input.value.slice(0, start)}\n${input.value.slice(end)}`;
+      input.selectionStart = input.selectionEnd = start + 1;
+      resizeChatInput(input);
+      return;
+    }
+    event.preventDefault();
+    input.form?.requestSubmit();
+  });
+  input.addEventListener('input', () => resizeChatInput(input));
 }
 
 async function sendQuickPrompt(text, resetHistory = false) {
@@ -705,6 +812,7 @@ async function handleChatSubmit(e) {
   const message = input.value.trim();
   if (!message) return;
   input.value = '';
+  resizeChatInput(input);
   addMessage(message, 'user', false);
   await postChat(message);
 }
@@ -728,6 +836,7 @@ async function handleChatSubmit(e) {
   if (cacheToggle) cacheToggle.checked = localStorage.getItem('promoBuddy.cacheEnabled') !== '0';
   const badge = document.getElementById('targetBadge');
   if (badge) badge.textContent = `${d.siteId} · ${d.orgId}`;
+  wireChatComposer();
   restoreChat();
   loadPromotions();
 })();

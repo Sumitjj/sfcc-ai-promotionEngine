@@ -593,7 +593,7 @@ function renderViewChips(raw) {
   const chips = [
     className ? { text: className.charAt(0).toUpperCase() + className.slice(1), tone: 'class' } : null,
     typeof raw.enabled === 'boolean'
-      ? { text: raw.enabled ? 'Enabled' : 'Disabled', tone: raw.enabled ? 'live' : 'off' }
+      ? { text: raw.enabled ? 'Live' : 'Offline', tone: raw.enabled ? 'live' : 'off' }
       : null,
     raw.exclusivity
       ? {

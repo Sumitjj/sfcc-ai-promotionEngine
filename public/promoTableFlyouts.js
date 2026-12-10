@@ -115,14 +115,15 @@ const COLUMN_FILTER_DEFS = {
     label: 'Status',
     options: [
       { value: 'live', label: 'Live' },
-      { value: 'off', label: 'Disabled' },
+      { value: 'off', label: 'Offline' },
     ],
   },
-  archived: {
-    label: 'Archive',
+  exclusivity: {
+    label: 'Exclusivity',
     options: [
-      { value: 'no', label: 'Active record' },
-      { value: 'yes', label: 'Archived' },
+      { value: 'no', label: 'No' },
+      { value: 'class', label: 'Class' },
+      { value: 'global', label: 'Global' },
     ],
   },
 };
@@ -130,7 +131,7 @@ const COLUMN_FILTER_DEFS = {
 const columnFilterSelection = {
   class: new Set(['product', 'order', 'shipping']),
   status: new Set(['live', 'off']),
-  archived: new Set(['yes', 'no']),
+  exclusivity: new Set(['no', 'class', 'global']),
 };
 
 function isColumnFilterActive(column) {
@@ -238,7 +239,7 @@ function clearColumnFilter(column) {
 function resetColumnFilterSelectionDefaults() {
   columnFilterSelection.class = new Set(['product', 'order', 'shipping']);
   columnFilterSelection.status = new Set(['live', 'off']);
-  columnFilterSelection.archived = new Set(['yes', 'no']);
+  columnFilterSelection.exclusivity = new Set(['no', 'class', 'global']);
 }
 
 function clearAllTableFilters() {
@@ -261,13 +262,13 @@ function clearAllTableFilters() {
 function matchesColumnFilters(p) {
   const cls = String(p.promotionClass || '').toLowerCase();
   const statusKey = p.enabled ? 'live' : 'off';
-  const archKey = p.archived ? 'yes' : 'no';
+  const exclusivityKey = String(p.exclusivity || 'no').toLowerCase();
   const selClass = columnFilterSelection.class;
   const selStatus = columnFilterSelection.status;
-  const selArch = columnFilterSelection.archived;
+  const selExclusivity = columnFilterSelection.exclusivity;
   if (selClass.size > 0 && !selClass.has(cls)) return false;
   if (selStatus.size > 0 && !selStatus.has(statusKey)) return false;
-  if (selArch.size > 0 && !selArch.has(archKey)) return false;
+  if (selExclusivity.size > 0 && !selExclusivity.has(exclusivityKey)) return false;
   return true;
 }
 

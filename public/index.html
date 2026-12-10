@@ -101,7 +101,8 @@
                   <col class="col-name" />
                   <col class="col-class" />
                   <col class="col-status" />
-                  <col class="col-archived" />
+                  <col class="col-exclusivity" />
+                  <col class="col-assignment" />
                   <col class="col-actions" />
                 </colgroup>
                 <thead>
@@ -120,12 +121,13 @@
                         <button type="button" class="th-filter-btn" data-col-filter="status" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by status" onclick="openColumnFilterFlyout(event, 'status')">▾</button>
                       </div>
                     </th>
-                    <th scope="col" class="col-archived">
+                    <th scope="col" class="col-exclusivity">
                       <div class="th-filter-wrap">
-                        <span>Archive</span>
-                        <button type="button" class="th-filter-btn" data-col-filter="archived" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by archive" onclick="openColumnFilterFlyout(event, 'archived')">▾</button>
+                        <span>Exclusivity</span>
+                        <button type="button" class="th-filter-btn" data-col-filter="exclusivity" aria-expanded="false" aria-haspopup="listbox" aria-label="Filter by exclusivity" onclick="openColumnFilterFlyout(event, 'exclusivity')">▾</button>
                       </div>
                     </th>
+                    <th scope="col" class="col-assignment">Campaign</th>
                     <th scope="col" class="col-actions">Actions</th>
                   </tr>
                 </thead>
@@ -153,7 +155,7 @@
           </div>
           <div id="chatBox" class="chat-scroll-box" role="log" aria-live="polite"></div>
           <form class="chat-composer" onsubmit="handleChatSubmit(event)">
-            <input id="chatInput" type="text" class="field-dash" placeholder="Ask about promotions…" required autocomplete="off" />
+            <textarea id="chatInput" class="field-dash" rows="1" placeholder="Ask about promotions…" title="Enter to send. Shift+Enter for a new line." required autocomplete="off"></textarea>
             <button type="submit" class="btn-dash btn-dash--primary btn-dash--send">Send</button>
           </form>
         </div>
