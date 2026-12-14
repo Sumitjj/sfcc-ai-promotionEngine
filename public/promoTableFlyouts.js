@@ -52,56 +52,6 @@ function positionFlyout(flyout, anchorEl) {
   flyout.style.zIndex = '1200';
 }
 
-function openPromoActionsFlyout(event, promoId) {
-  event.preventDefault();
-  event.stopPropagation();
-
-  const trigger = event.currentTarget;
-  const flyout = document.getElementById('promoActionsFlyout');
-  if (!flyout) return;
-
-  if (isSameFlyoutToggle('actions', promoId) && flyout.classList.contains('is-open')) {
-    closeTableFlyouts();
-    return;
-  }
-
-  closeTableFlyouts();
-
-  const list = typeof allPromotions !== 'undefined' ? allPromotions : [];
-  const promo =
-    list.find((p) => {
-      const id = typeof getPromoIdSafe === 'function' ? getPromoIdSafe(p) : p.id;
-      return id === promoId;
-    }) || null;
-
-  if (!promo) return;
-
-  const safeJs = String(promoId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  const enabled = Boolean(promo.enabled);
-  const toggleLabel = enabled ? 'Disable' : 'Enable';
-  const toggleMod = enabled ? 'warn' : 'success';
-
-  flyout.innerHTML = `
-    <p class="table-flyout__title">${escapeHtml(promoId)}</p>
-    <ul class="table-flyout__list" role="menu">
-      <li><button type="button" class="table-flyout__item" role="menuitem" onclick="closeTableFlyouts(); onActionView('${safeJs}')">${PROMO_ACTION_ICONS.view}<span>View</span></button></li>
-      <li><button type="button" class="table-flyout__item table-flyout__item--primary" role="menuitem" onclick="closeTableFlyouts(); onActionEdit('${safeJs}')">${PROMO_ACTION_ICONS.edit}<span>Edit</span></button></li>
-      <li><button type="button" class="table-flyout__item" role="menuitem" onclick="closeTableFlyouts(); onActionClone('${safeJs}')">${PROMO_ACTION_ICONS.clone}<span>Clone</span></button></li>
-      <li><button type="button" class="table-flyout__item table-flyout__item--${toggleMod}" role="menuitem" onclick="closeTableFlyouts(); onActionToggleEnable('${safeJs}', ${enabled})">${PROMO_ACTION_ICONS.power}<span>${escapeHtml(toggleLabel)}</span></button></li>
-      <li><button type="button" class="table-flyout__item table-flyout__item--danger" role="menuitem" onclick="closeTableFlyouts(); onActionSafeDelete('${safeJs}')">${PROMO_ACTION_ICONS.trash}<span>Delete</span></button></li>
-    </ul>
-  `;
-
-  flyout.removeAttribute('hidden');
-  flyout.classList.add('is-open');
-  positionFlyout(flyout, trigger);
-
-  openFlyoutState.kind = 'actions';
-  openFlyoutState.key = promoId;
-  openFlyoutState.anchor = trigger;
-  setTriggerExpanded(trigger, true);
-}
-
 const COLUMN_FILTER_DEFS = {
   class: {
     label: 'Class',
@@ -143,6 +93,8 @@ function isColumnFilterActive(column) {
 function isAnyTableFilterActive() {
   const search = document.getElementById('searchInput');
   if (search?.value.trim()) return true;
+  if (typeof viewingQueryResults !== 'undefined' && viewingQueryResults) return true;
+  if (typeof renderGrid === 'function' && renderGrid._queryMeta) return true;
   return Object.keys(COLUMN_FILTER_DEFS).some((col) => isColumnFilterActive(col));
 }
 
@@ -152,7 +104,13 @@ function updateColumnFilterIndicators() {
     if (btn) btn.classList.toggle('th-filter-btn--active', isColumnFilterActive(col));
   });
   const clearBtn = document.getElementById('clearFiltersBtn');
-  clearBtn?.classList.toggle('is-active', isAnyTableFilterActive());
+  if (!clearBtn) return;
+  const active = isAnyTableFilterActive();
+  clearBtn.classList.toggle('is-active', active);
+  clearBtn.disabled = !active;
+  clearBtn.title = active
+    ? 'Reset search, column filters, and query results'
+    : 'No filters to clear';
 }
 
 function openColumnFilterFlyout(event, column) {
@@ -255,8 +213,6 @@ function clearAllTableFilters() {
     renderGrid._queryMeta = null;
     renderGrid();
   }
-  const btn = document.getElementById('clearFiltersBtn');
-  btn?.classList.remove('is-active');
 }
 
 function matchesColumnFilters(p) {

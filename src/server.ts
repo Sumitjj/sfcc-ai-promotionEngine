@@ -2,13 +2,12 @@ import express, { Request } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { getAccessToken, SfccRuntimeConfig } from './auth.js';
+import { SfccRuntimeConfig } from './auth.js';
 import { describeError } from './httpError.js';
 import {
   deletePromotion,
   getPromotionById,
   getPromotionDiscountRule,
-  searchPromotions,
   upsertPromotion,
   UpsertPromotionInput,
 } from './scapiClient.js';
@@ -24,7 +23,6 @@ import {
   toScapiPromotionDocument,
 } from './scapiPromotionDocument.js';
 import {
-  fetchUpdatedPromotions,
   getPromotionCache,
   patchPromotionInCache,
   removePromotionFromCache,
@@ -96,30 +94,17 @@ app.get('/api/defaults', (_req, res) => {
   });
 });
 
-app.post('/api/test-connection', async (req, res) => {
-  try {
-    const sfccConfig = extractSfccConfig(req.body?.sfccConfig);
-    await getAccessToken(sfccConfig);
-    const { total } = await searchPromotions(sfccConfig);
-    res.json({ ok: true, message: `Connected to ${sfccConfig.siteId} (${total} promotions found)` });
-  } catch (err: unknown) {
-    res.status(400).json({ ok: false, error: describeError(err) });
-  }
-});
-
 app.post('/api/promotions/list', async (req, res) => {
   try {
     const sfccConfig = extractSfccConfig(req.body?.sfccConfig);
     const filter = req.body?.filter as PromotionListIntent | undefined;
     const cacheEnabled = req.body?.cacheEnabled !== false;
     const forceRefresh = req.body?.forceRefresh === true || !cacheEnabled;
-    const verifyVersion = req.body?.verifyVersion === true;
 
     const allowStale = req.body?.allowStale !== false;
     const trace = new ScapiTraceCollector();
     const cacheResult = await getPromotionCache(sfccConfig, {
       forceRefresh,
-      verifyRemoteVersion: verifyVersion && !forceRefresh,
       allowStale: allowStale && !forceRefresh,
       trace,
     });
@@ -181,37 +166,6 @@ app.post('/api/promotions/list', async (req, res) => {
     });
   } catch (err: unknown) {
     res.status(400).json({ error: describeError(err) });
-  }
-});
-
-app.post('/api/promotions/fetch-updated', async (req, res) => {
-  try {
-    const sfccConfig = extractSfccConfig(req.body?.sfccConfig);
-    const trace = new ScapiTraceCollector();
-    const cacheEnabled = req.body?.cacheEnabled !== false;
-    const cacheResult = cacheEnabled
-      ? await fetchUpdatedPromotions(sfccConfig, trace)
-      : await getPromotionCache(sfccConfig, { forceRefresh: true, trace });
-    res.json({
-      ok: true,
-      updated: cacheResult.source === 'refreshed',
-      versionMatch: cacheResult.versionMatch,
-      message: cacheResult.message,
-      total: cacheResult.cache.total,
-      hits: cacheResult.cache.promotions,
-      cache: {
-        version: cacheResult.cache.version,
-        fetchedAt: cacheResult.cache.fetchedAt,
-        expiresAt: cacheResult.cache.expiresAt,
-        storage: cacheResult.storage,
-        source: cacheResult.source,
-        enrichmentLevel: cacheResult.cache.enrichmentLevel,
-        stale: cacheResult.stale === true,
-      },
-      scapiTrace: trace.calls,
-    });
-  } catch (err: unknown) {
-    res.status(400).json({ ok: false, error: describeError(err) });
   }
 });
 

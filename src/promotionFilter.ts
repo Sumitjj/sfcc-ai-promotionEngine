@@ -45,10 +45,14 @@ export interface PromotionSort {
   resolvedKey?: string;
 }
 
+export type ScheduleFilter = 'all' | 'active_now' | 'upcoming' | 'expired';
+
 export interface PromotionListIntent {
   kind: 'list' | 'inspect' | 'audit' | 'count';
   promotionId?: string;
   statusFilter?: 'all' | 'enabled' | 'disabled';
+  /** Promotion start/end only. A missing start has already begun; a missing end does not expire. */
+  scheduleFilter?: ScheduleFilter;
   classFilter?: 'all' | 'product' | 'order' | 'shipping';
   textSearch?: string;
   customAttributeFilters?: CustomAttributeFilter[];
@@ -57,6 +61,8 @@ export interface PromotionListIntent {
   /** How status, class, and attribute clauses combine. Defaults to and. */
   match?: 'and' | 'or';
   sort?: PromotionSort;
+  /** Fields to show on the matching promotions. They do not narrow the list. */
+  detailFields?: string[];
 }
 
 export interface FilteredPromotionSearchResult {
@@ -321,6 +327,32 @@ function matchesTextSearch(promo: PromotionRecord, text: string): boolean {
   return id.includes(q) || name.includes(q) || customBlob.includes(q);
 }
 
+/** A promotion with no start has already begun. A promotion with no end does not expire. */
+export function promotionScheduleMatches(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  schedule: Exclude<ScheduleFilter, 'all'>,
+  now = Date.now()
+): boolean {
+  const promoStart = startDate ? Date.parse(startDate) : NaN;
+  const promoEnd = endDate ? Date.parse(endDate) : NaN;
+  if (schedule === 'upcoming') return !Number.isNaN(promoStart) && promoStart > now;
+  if (schedule === 'expired') return !Number.isNaN(promoEnd) && promoEnd < now;
+  if (!Number.isNaN(promoStart) && now < promoStart) return false;
+  if (!Number.isNaN(promoEnd) && now > promoEnd) return false;
+  return true;
+}
+
+export function queryScheduleFields(
+  schedule: ScheduleFilter | undefined,
+  now = new Date()
+): { schedule?: Exclude<ScheduleFilter, 'all'>; activeOnDate?: string } {
+  if (schedule === 'active_now' || schedule === 'upcoming' || schedule === 'expired') {
+    return { schedule, activeOnDate: now.toISOString() };
+  }
+  return {};
+}
+
 export function applyPromotionFilters(
   hits: PromotionRecord[],
   intent: PromotionListIntent
@@ -350,6 +382,11 @@ export function applyPromotionFilters(
     if (statusFilter !== 'all') clauses.push(okStatus);
     if (classFilter !== 'all') clauses.push(okClass);
     if (archivedFilter !== 'all') clauses.push(okArchived);
+    if (intent.scheduleFilter && intent.scheduleFilter !== 'all') {
+      const start = typeof p.startDate === 'string' ? p.startDate : undefined;
+      const end = typeof p.endDate === 'string' ? p.endDate : undefined;
+      clauses.push(promotionScheduleMatches(start, end, intent.scheduleFilter));
+    }
     for (const filter of customFilters) clauses.push(matchesCustomFilter(p, filter));
     if ((intent.textSearch ?? '').trim()) clauses.push(matchesTextSearch(p, intent.textSearch ?? ''));
     if (!clauses.length) return true;

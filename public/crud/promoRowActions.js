@@ -1,5 +1,5 @@
 let crudModalState = {
-  mode: null, // 'view' | 'edit' | 'clone' | 'delete'
+  mode: null, // 'view' | 'delete'
   targetId: '',
   bsModal: null,
 };
@@ -73,7 +73,6 @@ function configureCrudModal({ mode, title, submitLabel, submitVariant = 'btn-pri
 
   const titleEl = document.getElementById('promoCrudModalLabel');
   const viewPanel = document.getElementById('promoViewPanel');
-  const formPanel = document.getElementById('promoFormPanel');
   const deletePanel = document.getElementById('promoDeletePanel');
   const submitBtn = document.getElementById('promoCrudSubmitBtn');
 
@@ -83,13 +82,12 @@ function configureCrudModal({ mode, title, submitLabel, submitVariant = 'btn-pri
   dialog?.classList.toggle('modal-xl', mode === 'view');
   dialog?.classList.toggle('promo-sheet--view', mode === 'view');
   viewPanel?.classList.toggle('d-none', mode !== 'view');
-  formPanel?.classList.toggle('d-none', mode !== 'edit' && mode !== 'clone');
   deletePanel?.classList.toggle('d-none', mode !== 'delete');
 
   if (submitBtn) {
-    const showSubmit = mode === 'edit' || mode === 'clone' || mode === 'delete';
+    const showSubmit = mode === 'view' || mode === 'delete';
     submitBtn.classList.toggle('d-none', !showSubmit);
-    submitBtn.textContent = submitLabel || 'Save';
+    submitBtn.textContent = submitLabel || (mode === 'view' ? 'Save changes' : 'Save');
     submitBtn.className = `btn btn-sm ${submitVariant}${showSubmit ? '' : ' d-none'}`;
     submitBtn.disabled = false;
   }
@@ -115,34 +113,10 @@ async function refreshExplorerAfterCrud(statusMsg, change) {
   }
 }
 
-const PROMO_ACTION_ICONS = {
-  view:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M2.25 12s3.75-7.5 9.75-7.5S21.75 12 21.75 12s-3.75 7.5-9.75 7.5S2.25 12 2.25 12Z" stroke="currentColor" stroke-width="1.75"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/></svg>',
-  edit:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m13.5 6.5 3 3" stroke="currentColor" stroke-width="1.75"/></svg>',
-  clone:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.75"/><path d="M6 16H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.75"/></svg>',
-  power:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M7.5 7.5a7 7 0 1 0 9 0" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
-  trash:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" stroke="currentColor" stroke-width="1.75"/><path d="M7 7l1 12a1 1 0 0 0 1 .9h6a1 1 0 0 0 1-.9l1-12" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>',
-  more:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/></svg>',
-};
-
 function renderPromoActionButtons(promo) {
   const id = getPromoIdSafe(promo);
   const safeJs = id.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-  return `
-    <button
-      type="button"
-      class="promo-row-menu__trigger"
-      aria-label="Actions for ${escapeHtml(id)}"
-      aria-haspopup="menu"
-      aria-expanded="false"
-      onclick="openPromoActionsFlyout(event, '${safeJs}')"
-    ><span class="promo-row-menu__label">Actions</span><span class="promo-row-menu__chev" aria-hidden="true">▾</span></button>
-  `;
+  return `<button type="button" class="promo-delete-btn" onclick="onActionSafeDelete('${safeJs}')">Delete</button>`;
 }
 
 let promoView = null;
@@ -235,8 +209,7 @@ function resetPromoViewChrome(id) {
   if (title) title.textContent = id;
   if (kicker) kicker.textContent = 'Promotion';
   if (status) status.textContent = 'Loading promotion…';
-  renderAttributeTable(document.getElementById('viewSystemAttrs'), []);
-  renderAttributeTable(document.getElementById('viewCustomAttrs'), []);
+  setHostHtml('viewOverview', '<p class="promo-view__placeholder">Loading promotion…</p>');
   setHostHtml('viewPromoChips', '');
   setHostHtml('viewDiscountSummary', '<p class="promo-view__placeholder">Discount rule loads when this tab is opened.</p>');
   setPromoApiText('viewDiscountRaw', '');
@@ -253,18 +226,9 @@ function resetPromoViewChrome(id) {
 
 function renderPromotionOverview(data) {
   const raw = { ...(data.promotion || {}) };
-  const systemRows = [];
-  const customRows = [];
-  Object.keys(raw)
-    .sort()
-    .forEach((key) => {
-      const row = { key, html: renderAttrValue(raw[key], key) };
-      if (key.startsWith('c_')) customRows.push(row);
-      else if (!key.startsWith('_')) systemRows.push(row);
-    });
-  renderAttributeTable(document.getElementById('viewSystemAttrs'), systemRows);
-  if (customRows.length) renderAttributeTable(document.getElementById('viewCustomAttrs'), customRows);
-  else setHostHtml('viewCustomAttrs', '<p class="promo-view__empty">No custom attributes on this promotion.</p>');
+  if (promoView) promoView.record = raw;
+  setHostHtml('viewOverview', renderOverviewDocument(raw));
+  syncEnableToggle(raw);
 
   const requestedId = String(data.promotionId || raw.id || '').trim();
   const name = getPromoNameSafe(raw);
@@ -429,7 +393,9 @@ function onActionView(id) {
   if (!id) return;
   configureCrudModal({
     mode: 'view',
-    title: `View Promotion: ${id}`,
+    title: id,
+    submitLabel: 'Save changes',
+    submitVariant: 'btn-primary',
     targetId: id,
   });
   beginPromoView(id);
@@ -473,12 +439,6 @@ function labelForAttrKey(key) {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-function renderAttrKey(key) {
-  const label = escapeHtml(labelForAttrKey(key));
-  if (!key.startsWith('c_')) return label;
-  return `${label}<span class="promo-attr-key">${escapeHtml(key)}</span>`;
-}
-
 function isLocaleKey(key) {
   return key === 'default' || /^[a-z]{2}(-[A-Za-z]{2})?$/.test(key);
 }
@@ -507,75 +467,424 @@ function formatTimestamp(value) {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
-function renderLocalizedMap(value) {
-  const locales = ['default', ...Object.keys(value).filter((key) => key !== 'default').sort()];
-  const rows = locales
-    .filter((locale) => locale in value)
-    .map((locale) => {
-      const entry = value[locale];
-      const text = typeof entry === 'string' ? entry : isMarkupText(entry) ? markupText(entry) : '';
-      const label = locale === 'default' ? 'Default' : locale;
-      return `<div class="promo-attr-locale"><span>${escapeHtml(label)}</span><span>${escapeHtml(text || '—')}</span></div>`;
-    })
-    .join('');
-  return `<div class="promo-attr-locales">${rows}</div>`;
+const OVERVIEW_KEY_ORDER = [
+  'id',
+  'promotionId',
+  'name',
+  'description',
+  'calloutMsg',
+  'callout',
+  'promotionClass',
+  'enabled',
+  'exclusivity',
+  'archived',
+  'rank',
+  'active',
+  'campaignId',
+  'currencyCode',
+  'disableGloballyExcluded',
+  'tags',
+  'creationDate',
+  'lastModified',
+];
+
+function compareOverviewKeys(a, b) {
+  const left = OVERVIEW_KEY_ORDER.indexOf(a);
+  const right = OVERVIEW_KEY_ORDER.indexOf(b);
+  if (left !== -1 || right !== -1) {
+    if (left === -1) return 1;
+    if (right === -1) return -1;
+    return left - right;
+  }
+  return a.localeCompare(b);
 }
 
-function renderAttrFacts(value) {
-  const entries = Object.entries(value).filter(([, entry]) => entry !== undefined);
-  if (!entries.length) return '<span class="promo-attr-muted">None</span>';
-  return `<dl class="promo-attr-facts">${entries
-    .map(
-      ([key, entry]) =>
-        `<div><dt>${escapeHtml(labelForAttrKey(key))}</dt><dd>${renderAttrValue(entry, key)}</dd></div>`
-    )
-    .join('')}</dl>`;
+function overviewFact(label, html) {
+  return `<div><dt>${escapeHtml(label)}</dt><dd>${html}</dd></div>`;
 }
 
-function renderAttrValue(value, key) {
-  if (value == null || value === '') return '<span class="promo-attr-muted">—</span>';
+function overviewScalarHtml(value) {
+  if (value == null || value === '') return 'None';
   if (typeof value === 'boolean') return escapeHtml(value ? 'Yes' : 'No');
   if (typeof value === 'number') return escapeHtml(String(value));
   if (typeof value === 'string') return escapeHtml(formatTimestamp(value) || value);
-  if (isMarkupText(value)) return escapeHtml(markupText(value) || '—');
-  if (isLocalizedMap(value)) return renderLocalizedMap(value);
-  if (Array.isArray(value)) {
-    if (!value.length) return '<span class="promo-attr-muted">None</span>';
-    const primitive = value.every((item) => item == null || ['string', 'number', 'boolean'].includes(typeof item));
-    if (primitive) {
-      return `<ul class="promo-view__pills">${value
-        .map((item) => `<li>${escapeHtml(item == null ? '—' : String(item))}</li>`)
-        .join('')}</ul>`;
-    }
-    return `<div class="promo-attr-stack">${value
-      .map((item, index) => {
-        const title =
-          item && typeof item === 'object'
-            ? item.campaignId || item.id || item.name || `${labelForAttrKey(key || 'Item')} ${index + 1}`
-            : `${labelForAttrKey(key || 'Item')} ${index + 1}`;
-        const body = item && typeof item === 'object' ? renderAttrFacts(item) : renderAttrValue(item);
-        return `<section class="promo-attr-card"><p class="promo-attr-card__title">${escapeHtml(String(title))}</p>${body}</section>`;
-      })
-      .join('')}</div>`;
-  }
-  if (typeof value === 'object') {
-    if (!Object.keys(value).length) {
-      return `<span class="promo-attr-muted">${key === 'schedule' ? 'No dates' : 'None'}</span>`;
-    }
-    return renderAttrFacts(value);
-  }
-  return escapeHtml(String(value));
+  if (isMarkupText(value)) return escapeHtml(markupText(value) || 'None');
+  return 'None';
 }
 
-function renderAttributeTable(host, rows) {
-  if (!host) return;
-  if (!rows.length) {
-    host.innerHTML = '<p class="promo-view__empty">No attributes.</p>';
-    return;
+function isOverviewScalar(value) {
+  if (value == null || value === '') return true;
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return true;
+  return isMarkupText(value);
+}
+
+function overviewRecordTitle(record, fallback) {
+  const candidate = record?.campaignId || record?.id || record?.promotionId || record?.name;
+  if (typeof candidate === 'string' && candidate.trim()) return candidate;
+  if (candidate && typeof candidate === 'object' && typeof candidate.default === 'string' && candidate.default.trim()) {
+    return candidate.default;
   }
-  host.innerHTML = `<table class="promo-attr-table"><tbody>${rows
-    .map((row) => `<tr><th>${renderAttrKey(row.key)}</th><td>${row.html}</td></tr>`)
-    .join('')}</tbody></table>`;
+  return fallback;
+}
+
+function walkOverviewRecord(record, nested) {
+  const facts = [];
+  const panels = [];
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { facts, panels };
+  Object.keys(record)
+    .sort(compareOverviewKeys)
+    .forEach((key) => {
+      if (key.startsWith('_')) return;
+      const value = record[key];
+      const label = labelForAttrKey(key);
+      if (isOverviewScalar(value)) {
+        facts.push({ label, html: overviewScalarHtml(value) });
+        return;
+      }
+      if (isLocalizedMap(value)) {
+        const locales = ['default', ...Object.keys(value).filter((locale) => locale !== 'default').sort()];
+        locales
+          .filter((locale) => locale in value)
+          .forEach((locale) => {
+            const entry = value[locale];
+            const text = typeof entry === 'string' ? entry : isMarkupText(entry) ? markupText(entry) : '';
+            facts.push({
+              label: locale === 'default' ? label : `${label} · ${locale}`,
+              html: escapeHtml(formatTimestamp(text) || text || 'None'),
+            });
+          });
+        return;
+      }
+      if (Array.isArray(value)) {
+        if (!value.length) {
+          facts.push({ label, html: 'None' });
+          return;
+        }
+        const primitive = value.every((item) => item == null || ['string', 'number', 'boolean'].includes(typeof item));
+        if (primitive) {
+          facts.push({
+            label,
+            html: `<ul class="promo-view__pills">${value
+              .map((item) => `<li>${escapeHtml(item == null || item === '' ? 'None' : String(item))}</li>`)
+              .join('')}</ul>`,
+          });
+          return;
+        }
+        value.forEach((item, index) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            facts.push({ label: `${label} ${index + 1}`, html: overviewScalarHtml(item) });
+            return;
+          }
+          const walked = walkOverviewRecord(item, true);
+          panels.push({
+            eyebrow: label,
+            title: overviewRecordTitle(item, `${label} ${index + 1}`),
+            facts: walked.facts,
+            panels: walked.panels,
+          });
+        });
+        return;
+      }
+      const walked = walkOverviewRecord(value, true);
+      if (!walked.facts.length && !walked.panels.length) {
+        facts.push({ label, html: key === 'schedule' ? 'No dates' : 'None' });
+        return;
+      }
+      if (nested) {
+        walked.facts.forEach((fact) => {
+          facts.push({ label: `${label} · ${fact.label}`, html: fact.html });
+        });
+        panels.push(...walked.panels);
+        return;
+      }
+      panels.push({
+        eyebrow: 'Overview',
+        title: label,
+        facts: walked.facts,
+        panels: walked.panels,
+      });
+    });
+  return { facts, panels };
+}
+
+function overviewPanel(eyebrow, title, facts) {
+  if (!facts?.length) return '';
+  return `<article class="promo-view__panel">
+    <header class="promo-view__panel-head">
+      <div>
+        <p class="promo-view__eyebrow">${escapeHtml(eyebrow)}</p>
+        <h4>${escapeHtml(title)}</h4>
+      </div>
+    </header>
+    <dl class="promo-view__facts">${facts.map((fact) => overviewFact(fact.label, fact.html)).join('')}</dl>
+  </article>`;
+}
+
+function renderOverviewPanels(panels) {
+  if (!panels?.length) return '';
+  return panels
+    .map((panel) => `${overviewPanel(panel.eyebrow, panel.title, panel.facts)}${renderOverviewPanels(panel.panels)}`)
+    .join('');
+}
+
+const OVERVIEW_EDITOR_KEYS = new Set([
+  'name',
+  'calloutMsg',
+  'promotionClass',
+  'exclusivity',
+  'archived',
+  'enabled',
+  'disableGloballyExcluded',
+  'searchable',
+  'tags',
+  'id',
+  'creationDate',
+  'lastModified',
+  'currencyCode',
+  'assignmentInformation',
+]);
+
+function localeDisplayText(entry) {
+  if (typeof entry === 'string') return entry;
+  if (isMarkupText(entry)) {
+    if (typeof entry.source === 'string') return entry.source;
+    return markupText(entry);
+  }
+  return '';
+}
+
+function localeRows(value) {
+  if (typeof value === 'string') return [{ locale: 'default', text: value }];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [{ locale: 'default', text: '' }];
+  const locales = ['default', ...Object.keys(value).filter((locale) => locale !== 'default').sort()];
+  const rows = locales
+    .filter((locale) => locale in value)
+    .map((locale) => ({ locale, text: localeDisplayText(value[locale]) }));
+  return rows.length ? rows : [{ locale: 'default', text: '' }];
+}
+
+function localeEditorPanel(title, field, value) {
+  const rows = localeRows(value)
+    .map(
+      (row) => `<label class="promo-locale-row">
+        <span>${escapeHtml(row.locale === 'default' ? 'Default' : row.locale)}</span>
+        <input type="text" data-locale-field="${field}" data-locale="${escapeHtml(row.locale)}" value="${escapeHtml(row.text)}" />
+      </label>`
+    )
+    .join('');
+  return `<article class="promo-view__panel">
+    <header class="promo-view__panel-head">
+      <div>
+        <p class="promo-view__eyebrow">Translations</p>
+        <h4>${escapeHtml(title)}</h4>
+      </div>
+    </header>
+    <div class="promo-locale-editor">${rows}</div>
+  </article>`;
+}
+
+function selectOptions(values, selected) {
+  return values
+    .map((value) => `<option value="${value}"${value === selected ? ' selected' : ''}>${value}</option>`)
+    .join('');
+}
+
+function editableFieldsPanel(raw) {
+  const klass = normalizePromoClass(raw.promotionClass);
+  const exclusivity = ['no', 'class', 'global'].includes(String(raw.exclusivity)) ? String(raw.exclusivity) : 'no';
+  const checks = [
+    ['archived', 'Archived', Boolean(raw.archived)],
+    ['disableGloballyExcluded', 'Ignore global exclusions', Boolean(raw.disableGloballyExcluded)],
+  ];
+  if (typeof raw.searchable === 'boolean') checks.push(['searchable', 'Searchable', raw.searchable]);
+  return `<article class="promo-view__panel">
+    <header class="promo-view__panel-head">
+      <div>
+        <p class="promo-view__eyebrow">Promotion</p>
+        <h4>Editable fields</h4>
+      </div>
+    </header>
+    <div class="promo-edit-grid">
+      <label class="promo-field"><span>Class</span><select data-edit="promotionClass">${selectOptions(['product', 'order', 'shipping'], klass)}</select></label>
+      <label class="promo-field"><span>Exclusivity</span><select data-edit="exclusivity">${selectOptions(['no', 'class', 'global'], exclusivity)}</select></label>
+      ${checks
+        .map(
+          ([key, label, checked]) =>
+            `<label class="promo-check"><input type="checkbox" data-edit="${key}"${checked ? ' checked' : ''} /> ${escapeHtml(label)}</label>`
+        )
+        .join('')}
+      <label class="promo-field promo-field--wide"><span>Tags</span><input type="text" data-edit="tags" value="${escapeHtml(Array.isArray(raw.tags) ? raw.tags.join(', ') : '')}" placeholder="Comma-separated" /></label>
+    </div>
+  </article>`;
+}
+
+function customEditorPanel(raw) {
+  const keys = Object.keys(raw).filter((key) => key.startsWith('c_')).sort();
+  if (!keys.length) return '<p class="promo-view__empty">No custom attributes on this promotion.</p>';
+  const inputs = [];
+  const complex = {};
+  keys.forEach((key) => {
+    const value = raw[key];
+    const label = labelForAttrKey(key);
+    if (typeof value === 'boolean') {
+      inputs.push(
+        `<label class="promo-check"><input type="checkbox" data-custom="${escapeHtml(key)}"${value ? ' checked' : ''} /> ${escapeHtml(label)}</label>`
+      );
+      return;
+    }
+    if (typeof value === 'number' || typeof value === 'string' || value == null) {
+      const type = typeof value === 'number' ? 'number' : 'text';
+      inputs.push(
+        `<label class="promo-field"><span>${escapeHtml(label)}</span><input type="${type}" data-custom="${escapeHtml(key)}" value="${escapeHtml(value == null ? '' : String(value))}" /></label>`
+      );
+      return;
+    }
+    complex[key] = value;
+  });
+  const walked = walkOverviewRecord(complex);
+  return `<article class="promo-view__panel">
+    <header class="promo-view__panel-head">
+      <div>
+        <p class="promo-view__eyebrow">Site extensions</p>
+        <h4>Custom attributes</h4>
+      </div>
+    </header>
+    <div class="promo-edit-grid">${inputs.join('')}</div>
+  </article>${overviewPanel('Overview', 'Custom details', walked.facts)}${renderOverviewPanels(walked.panels)}`;
+}
+
+function renderOverviewDocument(raw) {
+  const leftover = {};
+  Object.keys(raw).forEach((key) => {
+    if (key.startsWith('_') || key.startsWith('c_') || OVERVIEW_EDITOR_KEYS.has(key)) return;
+    leftover[key] = raw[key];
+  });
+  const extra = walkOverviewRecord(leftover);
+  const assignment = raw.assignmentInformation && typeof raw.assignmentInformation === 'object'
+    ? walkOverviewRecord({ assignmentInformation: raw.assignmentInformation })
+    : { panels: [] };
+  const recordFacts = [
+    raw.id ? { label: 'Promotion ID', html: escapeHtml(String(raw.id)) } : null,
+    raw.creationDate ? { label: 'Created', html: escapeHtml(formatWhen(raw.creationDate) || String(raw.creationDate)) } : null,
+    raw.lastModified ? { label: 'Last modified', html: escapeHtml(formatWhen(raw.lastModified) || String(raw.lastModified)) } : null,
+    raw.currencyCode ? { label: 'Currency', html: escapeHtml(String(raw.currencyCode)) } : null,
+  ].filter(Boolean);
+  return [
+    editableFieldsPanel(raw),
+    localeEditorPanel('Names', 'name', raw.name),
+    localeEditorPanel('Callout messages', 'calloutMsg', raw.calloutMsg),
+    customEditorPanel(raw),
+    overviewPanel('Record', 'System details', recordFacts.concat(extra.facts)),
+    renderOverviewPanels(extra.panels),
+    renderOverviewPanels(assignment.panels),
+  ].filter(Boolean).join('');
+}
+
+function syncEnableToggle(raw) {
+  const input = document.getElementById('promoEnabledToggle');
+  const label = document.getElementById('promoEnableToggleLabel');
+  const live = Boolean(raw?.enabled);
+  if (input) input.checked = live;
+  if (label) label.textContent = live ? 'Live' : 'Offline';
+  input?.closest('.promo-enable')?.classList.toggle('is-live', live);
+}
+
+function readLocaleField(field) {
+  const map = {};
+  document.querySelectorAll(`[data-locale-field="${field}"]`).forEach((input) => {
+    const locale = input.getAttribute('data-locale') || 'default';
+    map[locale] = input.value;
+  });
+  return map;
+}
+
+function collectOverviewPayload(enabled) {
+  const record = promoView?.record || {};
+  const exclusivity = document.querySelector('[data-edit="exclusivity"]')?.value || '';
+  const customAttributes = {};
+  document.querySelectorAll('[data-custom]').forEach((input) => {
+    const key = input.getAttribute('data-custom');
+    if (!key) return;
+    if (input.type === 'checkbox') customAttributes[key] = input.checked;
+    else if (input.type === 'number') customAttributes[key] = input.value === '' ? 0 : Number(input.value);
+    else customAttributes[key] = input.value;
+  });
+  const checked = (name) => Boolean(document.querySelector(`[data-edit="${name}"]`)?.checked);
+  const payload = {
+    promotionId: String(record.id || promoView?.id || ''),
+    name: readLocaleField('name'),
+    calloutMsg: readLocaleField('calloutMsg'),
+    promotionClass: normalizePromoClass(document.querySelector('[data-edit="promotionClass"]')?.value),
+    exclusivity: ['no', 'class', 'global'].includes(exclusivity) ? exclusivity : undefined,
+    archived: checked('archived'),
+    disableGloballyExcluded: checked('disableGloballyExcluded'),
+    searchable: document.querySelector('[data-edit="searchable"]') ? checked('searchable') : undefined,
+    tags: String(document.querySelector('[data-edit="tags"]')?.value || '')
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+    enabled: typeof enabled === 'boolean' ? enabled : Boolean(document.getElementById('promoEnabledToggle')?.checked),
+    customAttributes,
+  };
+  if (!payload.tags.length && !(Array.isArray(record.tags) && record.tags.length)) delete payload.tags;
+  return payload;
+}
+
+async function saveOverviewPromotion(enabled, busyTitle) {
+  const section = document.getElementById('viewSectionOverview');
+  const submitBtn = document.getElementById('promoCrudSubmitBtn');
+  const toggle = document.getElementById('promoEnabledToggle');
+  if (submitBtn) submitBtn.disabled = true;
+  if (toggle) toggle.disabled = true;
+  setSectionBusy(section, true, busyTitle);
+  setCrudModalAlert('');
+  try {
+    const payload = collectOverviewPayload(enabled);
+    if (!payload.promotionId || !Object.values(payload.name).some((text) => String(text || '').trim())) {
+      setCrudModalAlert('A promotion name is required.');
+      return null;
+    }
+    const result = await crudSavePromotion(payload);
+    if (!result || result.error) {
+      setCrudModalAlert(result?.error || 'Failed to update promotion.');
+      return null;
+    }
+    const next = {
+      ...(promoView?.record || {}),
+      ...result,
+      name: payload.name,
+      calloutMsg: payload.calloutMsg,
+      enabled: payload.enabled,
+      promotionClass: payload.promotionClass,
+      exclusivity: payload.exclusivity,
+      archived: payload.archived,
+      ...(payload.tags ? { tags: payload.tags } : {}),
+      ...(payload.customAttributes || {}),
+    };
+    if (promoView) promoView.record = next;
+    const scroller = document.querySelector('#promoCrudDialog .modal-body');
+    const scrollTop = scroller ? scroller.scrollTop : 0;
+    setHostHtml('viewOverview', renderOverviewDocument(next));
+    if (scroller) scroller.scrollTop = scrollTop;
+    renderViewChips(next);
+    syncEnableToggle(next);
+    if (typeof patchCatalogPromotion === 'function') patchCatalogPromotion(next);
+    return next;
+  } catch (err) {
+    setCrudModalAlert(err instanceof Error ? err.message : String(err));
+    return null;
+  } finally {
+    setSectionBusy(section, false);
+    if (submitBtn) submitBtn.disabled = false;
+    if (toggle) toggle.disabled = false;
+  }
+}
+
+function onModalToggleEnable(input) {
+  const live = Boolean(input.checked);
+  const label = document.getElementById('promoEnableToggleLabel');
+  if (label) label.textContent = live ? 'Live' : 'Offline';
+  input.closest('.promo-enable')?.classList.toggle('is-live', live);
 }
 
 function setPromoApiText(id, text) {
@@ -592,12 +901,9 @@ function renderViewChips(raw) {
   const className = raw.promotionClass ? String(raw.promotionClass) : '';
   const chips = [
     className ? { text: className.charAt(0).toUpperCase() + className.slice(1), tone: 'class' } : null,
-    typeof raw.enabled === 'boolean'
-      ? { text: raw.enabled ? 'Live' : 'Offline', tone: raw.enabled ? 'live' : 'off' }
-      : null,
-    raw.exclusivity
+    typeof raw.exclusivity === 'string' && raw.exclusivity
       ? {
-          text: `${String(raw.exclusivity).charAt(0).toUpperCase()}${String(raw.exclusivity).slice(1)} exclusivity`,
+          text: `${raw.exclusivity.charAt(0).toUpperCase()}${raw.exclusivity.slice(1)} exclusivity`,
           tone: 'exclusivity',
         }
       : null,
@@ -1110,132 +1416,6 @@ function showPromotionApiTab(tab, options) {
   if (!promoView.done.promotion) presentApi(promoView).catch(() => {});
 }
 
-async function populateFormFromPromotion(id, mode) {
-  const cached = Array.isArray(allPromotions)
-    ? allPromotions.find((p) => getPromoIdSafe(p) === id) || {}
-    : {};
-
-  let fullRecord = cached;
-  try {
-    const fetched = await crudGetPromotion(id);
-    if (fetched && !fetched.error && fetched.promotion) {
-      fullRecord = { ...cached, ...fetched.promotion };
-    }
-  } catch {
-    // Fall back to the catalog row when getPromotion fails.
-  }
-
-  const isClone = mode === 'clone';
-  const isEdit = mode === 'edit';
-  const idInput = document.getElementById('crudPromoId');
-  const idHelp = document.getElementById('crudPromoIdHelp');
-
-  if (idInput) {
-    idInput.value = isClone ? `${id}_copy` : id;
-    idInput.readOnly = !isClone;
-  }
-  if (idHelp) {
-    idHelp.textContent = isClone
-      ? 'Enter a new unique Promotion ID for the cloned promotion.'
-      : 'Promotion ID is locked when editing an existing promotion.';
-  }
-
-  const baseName = getPromoNameSafe(fullRecord);
-  const nameEl = document.getElementById('crudPromoName');
-  const classEl = document.getElementById('crudPromoClass');
-  const exclEl = document.getElementById('crudPromoExclusivity');
-  const calloutEl = document.getElementById('crudPromoCallout');
-  const discountEl = document.getElementById('crudPromoDiscountNote');
-  const enabledEl = document.getElementById('crudPromoEnabled');
-  const searchableEl = document.getElementById('crudPromoSearchable');
-  const archivedEl = document.getElementById('crudPromoArchived');
-
-  if (nameEl) nameEl.value = isClone ? `${baseName} (Copy)` : baseName;
-  if (classEl) classEl.value = normalizePromoClass(fullRecord.promotionClass);
-  if (exclEl) exclEl.value = String(fullRecord.exclusivity || '');
-  if (calloutEl) calloutEl.value = extractLocalizedText(fullRecord.calloutMsg);
-  if (discountEl) discountEl.value = String(fullRecord.discountSummary || '');
-
-  // Only populate enabled/searchable in clone mode (or if inputs still exist)
-  if (enabledEl) {
-    enabledEl.checked = isClone ? false : Boolean(fullRecord.enabled);
-  }
-  if (searchableEl && !isEdit) {
-    searchableEl.checked = Boolean(fullRecord.searchable);
-  }
-  if (archivedEl) {
-    archivedEl.checked = Boolean(fullRecord.archived);
-  }
-}
-
-async function onActionEdit(id) {
-  if (!id) return;
-  configureCrudModal({
-    mode: 'edit',
-    title: `Edit Promotion: ${id}`,
-    submitLabel: 'Save Changes',
-    submitVariant: 'btn-primary',
-    targetId: id,
-  });
-  await populateFormFromPromotion(id, 'edit');
-}
-
-async function onActionClone(id) {
-  if (!id) return;
-  configureCrudModal({
-    mode: 'clone',
-    title: `Clone Promotion from: ${id}`,
-    submitLabel: 'Create Clone',
-    submitVariant: 'btn-info text-dark',
-    targetId: id,
-  });
-  await populateFormFromPromotion(id, 'clone');
-}
-
-async function onActionToggleEnable(id, currentEnabled) {
-  if (!id) return;
-  const cached = Array.isArray(allPromotions)
-    ? allPromotions.find((p) => getPromoIdSafe(p) === id) || {}
-    : {};
-
-  const targetEnabled = !Boolean(currentEnabled);
-  const name = getPromoNameSafe(cached);
-  const promotionClass = normalizePromoClass(cached.promotionClass);
-  const exclusivity = String(cached.exclusivity || '').trim();
-  const calloutMsg = extractLocalizedText(cached.calloutMsg);
-
-  if (typeof setStatus === 'function') {
-    setStatus(`${targetEnabled ? 'Enabling' : 'Disabling'} ${id}...`);
-  }
-  if (typeof beginCatalogLoad === 'function') {
-    beginCatalogLoad('Updating promotion', `${targetEnabled ? 'Enabling' : 'Disabling'} ${id}`);
-  }
-
-  const payload = {
-    promotionId: id,
-    name: name === '(no display name)' ? id : name,
-    promotionClass,
-    enabled: targetEnabled,
-    searchable: typeof cached.searchable === 'boolean' ? cached.searchable : undefined,
-    archived: typeof cached.archived === 'boolean' ? cached.archived : undefined,
-    exclusivity: ['no', 'class', 'global'].includes(exclusivity) ? exclusivity : undefined,
-    calloutMsg: calloutMsg || undefined,
-  };
-
-  try {
-    const result = await crudSavePromotion(payload);
-    if (!result || result.error) {
-      alert(`Status update failed: ${result?.error || 'Unknown error'}`);
-      if (typeof setStatus === 'function') setStatus('Status update failed');
-      return;
-    }
-
-    await refreshExplorerAfterCrud(`${targetEnabled ? 'Enabled' : 'Disabled'} ${id}`, { promotion: result });
-  } finally {
-    if (typeof endCatalogLoad === 'function') endCatalogLoad();
-  }
-}
-
 function onActionSafeDelete(id) {
   if (!id) return;
   const inputEl = document.getElementById('crudDeleteConfirmInput');
@@ -1258,73 +1438,17 @@ async function handleCrudModalSubmit(event) {
 
   const mode = crudModalState.mode;
   const submitBtn = document.getElementById('promoCrudSubmitBtn');
+  if (mode === 'view') {
+    const saved = await saveOverviewPromotion(undefined, 'Saving promotion');
+    if (saved && typeof setStatus === 'function') setStatus(`Updated ${saved.id || promoView?.id || 'promotion'}`);
+    return;
+  }
   if (submitBtn) submitBtn.disabled = true;
-  if (typeof beginCatalogLoad === 'function' && (mode === 'edit' || mode === 'clone' || mode === 'delete')) {
-    beginCatalogLoad(mode === 'delete' ? 'Deleting promotion' : 'Saving promotion', 'Writing the change to Salesforce');
+  if (typeof beginCatalogLoad === 'function' && mode === 'delete') {
+    beginCatalogLoad('Deleting promotion', 'Writing the change to Salesforce');
   }
 
   try {
-    if (mode === 'edit' || mode === 'clone') {
-      const isEdit = mode === 'edit';
-      const promotionId = document.getElementById('crudPromoId')?.value.trim() || '';
-      const name = document.getElementById('crudPromoName')?.value.trim() || '';
-      const promotionClass = normalizePromoClass(document.getElementById('crudPromoClass')?.value);
-      const exclusivityRaw = document.getElementById('crudPromoExclusivity')?.value.trim() || '';
-      const calloutMsg = document.getElementById('crudPromoCallout')?.value.trim() || '';
-      const discountNote = document.getElementById('crudPromoDiscountNote')?.value.trim() || '';
-      const archived = Boolean(document.getElementById('crudPromoArchived')?.checked);
-
-      const enabled = isEdit
-        ? undefined
-        : Boolean(document.getElementById('crudPromoEnabled')?.checked);
-      const searchable = isEdit
-        ? undefined
-        : Boolean(document.getElementById('crudPromoSearchable')?.checked);
-
-      if (!promotionId || !name) {
-        setCrudModalAlert('Promotion ID and Display Name are required.');
-        if (submitBtn) submitBtn.disabled = false;
-        return;
-      }
-
-      const rawPayload = {
-        promotionId,
-        name,
-        promotionClass,
-        archived,
-        exclusivity: ['no', 'class', 'global'].includes(exclusivityRaw)
-          ? exclusivityRaw
-          : undefined,
-        calloutMsg: calloutMsg || undefined,
-        discountNote: discountNote || undefined,
-        ...(isEdit ? {} : { enabled}),
-      };
-
-      const payload = Object.fromEntries(
-        Object.entries(rawPayload).filter(([, v]) => v !== undefined)
-      );
-
-      const result = await crudSavePromotion(payload);
-
-      if (!result || result.error) {
-        setCrudModalAlert(result?.error || 'Failed to save promotion.');
-        if (submitBtn) submitBtn.disabled = false;
-        return;
-      }
-
-      const successMessage = isEdit
-        ? `Success: Promotion "${promotionId}" updated.`
-        : `Success: Promotion "${promotionId}" cloned.`;
-
-      getCrudModalInstance()?.hide();
-      showCrudSuccessMessage(successMessage);
-      await refreshExplorerAfterCrud(
-        isEdit ? `Updated ${promotionId}` : `Cloned to ${promotionId}`,
-        { promotion: result }
-      );
-      return;
-    }
-
     if (mode === 'delete') {
       const expectedId = crudModalState.targetId;
       const typedId = document.getElementById('crudDeleteConfirmInput').value.trim();

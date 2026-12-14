@@ -200,21 +200,6 @@ async function restoreChat() {
   }
 }
 
-async function testConnection() {
-  setStatus('Testing connection…', 'busy');
-  const res = await fetch('/api/test-connection', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(getConfigs()),
-  });
-  const data = await res.json();
-  if (data.ok) {
-    setStatus(data.message);
-  } else {
-    setStatus(data.error || 'Connection failed', 'error');
-  }
-}
-
 function formatCacheStatusLine(data) {
   const c = data.cache || {};
   const parts = [`${allPromotions?.length ?? data.hits?.length ?? 0} promotions`];
@@ -225,6 +210,32 @@ function formatCacheStatusLine(data) {
   return parts.join(' · ');
 }
 
+function writeKpiValue(id, next) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const target = Number(next);
+  const current = Number(String(el.textContent).replace(/[^\d.-]/g, ''));
+  const from = Number.isFinite(current) ? current : 0;
+  if (!Number.isFinite(target) || from === target) {
+    el.textContent = String(next);
+    return;
+  }
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduceMotion) {
+    el.textContent = String(target);
+    return;
+  }
+  const start = performance.now();
+  const duration = 720;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    el.textContent = String(Math.round(from + (target - from) * eased));
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function paintCatalogFromCurrent() {
   const enabledCount = allPromotions.filter((p) => p.enabled).length;
   const disabledCount = allPromotions.filter((p) => !p.enabled).length;
@@ -233,12 +244,12 @@ function paintCatalogFromCurrent() {
   const shippingCount = allPromotions.filter((p) => p.promotionClass === 'shipping').length;
   const total = viewingQueryResults ? allPromotions.length : (lastCatalogTotal ?? allPromotions.length);
 
-  document.getElementById('kpiTotal').textContent = total;
-  document.getElementById('kpiEnabled').textContent = enabledCount;
-  document.getElementById('kpiDisabled').textContent = disabledCount;
-  document.getElementById('kpiProduct').textContent = productCount;
-  document.getElementById('kpiOrder').textContent = orderCount;
-  document.getElementById('kpiShipping').textContent = shippingCount;
+  writeKpiValue('kpiTotal', total);
+  writeKpiValue('kpiEnabled', enabledCount);
+  writeKpiValue('kpiDisabled', disabledCount);
+  writeKpiValue('kpiProduct', productCount);
+  writeKpiValue('kpiOrder', orderCount);
+  writeKpiValue('kpiShipping', shippingCount);
   pulseKpiCards();
   renderGrid();
 }
@@ -327,7 +338,7 @@ function applyExplorerQueryFromChat(data) {
   });
 }
 
-async function loadPromotions({ forceRefresh = false, verifyVersion = false } = {}) {
+async function loadPromotions({ forceRefresh = false } = {}) {
   const cfg = getConfigs().sfccConfig;
   const badge = document.getElementById('targetBadge');
   if (badge) badge.textContent = `${cfg.siteId} · ${cfg.orgId}`;
@@ -340,7 +351,7 @@ async function loadPromotions({ forceRefresh = false, verifyVersion = false } = 
     const res = await fetch('/api/promotions/list', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sfccConfig: cfg, forceRefresh: refreshing, verifyVersion, allowStale: isCacheEnabled(), cacheEnabled: isCacheEnabled() }),
+      body: JSON.stringify({ sfccConfig: cfg, forceRefresh: refreshing, allowStale: isCacheEnabled(), cacheEnabled: isCacheEnabled() }),
     });
     const data = await res.json();
     if (data.error) {
@@ -350,32 +361,6 @@ async function loadPromotions({ forceRefresh = false, verifyVersion = false } = 
     applyPromotionListPayload(data);
     const statusMsg = data.cache?.message || formatCacheStatusLine(data);
     setStatus(statusMsg);
-  } finally {
-    endCatalogLoad();
-  }
-}
-
-async function fetchUpdatedPromotions() {
-  const cfg = getConfigs().sfccConfig;
-  setStatus('Loading promotions', 'busy');
-  beginCatalogLoad('Fetching updates', 'Comparing the catalog with Salesforce');
-  try {
-    const res = await fetch('/api/promotions/fetch-updated', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sfccConfig: cfg, cacheEnabled: isCacheEnabled() }),
-    });
-    const data = await res.json();
-    if (!res.ok || data.error) {
-      setStatus(data.error || 'Fetch updated failed', 'error');
-      return;
-    }
-    applyPromotionListPayload(data);
-    if (data.updated) {
-      setStatus(data.message || `Updated — ${data.total} promotions loaded from SFCC`);
-    } else {
-      setStatus(data.message || `Up to date — ${data.total} promotions (local cache)`);
-    }
   } finally {
     endCatalogLoad();
   }

@@ -3,6 +3,7 @@ import { SfccRuntimeConfig } from './auth.js';
 import {
   CustomAttributeFilter,
   PromotionListIntent,
+  queryScheduleFields,
   searchAndFilterPromotions,
 } from './promotionFilter.js';
 import { runAgentTurn } from './agent.js';
@@ -16,9 +17,12 @@ import { auditQueryClauses, buildFieldProfiles } from './promoFieldProfile.js';
 import { PromotionRecord } from './scapiClient.js';
 import {
   messageLooksLikeCustomAttributeClause,
+  parseDetailFields,
   parseNaturalLanguageCustomFilters,
   parseQueryMatch,
   parseQuerySort,
+  parseScheduleFilter,
+  sanitizeSpokenFilters,
 } from './promoIntentNaturalLanguage.js';
 import { ScapiCallRecord, ScapiTraceCollector } from './scapiTrace.js';
 import { parsePromotionIntentWithLlm, shouldRetryIntent } from './promoIntentLlm.js';
@@ -75,6 +79,8 @@ function inferPromotionStatus(text: string): 'all' | 'enabled' | 'disabled' {
     /\b(?:active|enabled|live)(?:\s+(?!where\b|with\b|whose\b|that\b|which\b)\w+){0,3}\s+promotions?\b/.test(lower) ||
     /\bpromotions?\s+(?:that\s+(?:are|is)\s+|which\s+are\s+|are\s+)(?:active|enabled|live)\b/.test(lower);
   if (promotionDisabled) return 'disabled';
+  const schedule = parseScheduleFilter(text);
+  if (schedule === 'active_now' || schedule === 'upcoming') return 'enabled';
   if (promotionEnabled) return 'enabled';
   return 'all';
 }
@@ -111,18 +117,31 @@ export function reconcileIntentWithMessage(
   intent: PromotionListIntent,
   message: string
 ): PromotionListIntent {
-  const status =
+  const spokenSchedule = parseScheduleFilter(message);
+  const scheduleFilter =
+    intent.scheduleFilter && intent.scheduleFilter !== 'all' ? intent.scheduleFilter : spokenSchedule ?? 'all';
+  let status =
     intent.statusFilter && intent.statusFilter !== 'all'
       ? intent.statusFilter
       : inferPromotionStatus(message);
+  if (status === 'all' && (scheduleFilter === 'active_now' || scheduleFilter === 'upcoming')) status = 'enabled';
   const classFilter =
     intent.classFilter && intent.classFilter !== 'all' ? intent.classFilter : inferPromotionClass(message);
   const filters = intent.customAttributeFilters;
   const spokenMatch = parseQueryMatch(message);
   const spokenSort = parseQuerySort(message);
+  const qualifierQuestion = /\b(campaigns?|coupons?|customer groups?|source codes?)\b/i.test(message);
+  const kind =
+    intent.kind === 'count' || intent.kind === 'audit'
+      ? intent.kind
+      : qualifierQuestion && (!intent.kind || intent.kind === 'list')
+        ? 'inspect'
+        : intent.kind ?? 'list';
   return {
     ...intent,
+    kind,
     statusFilter: status,
+    scheduleFilter,
     classFilter,
     archivedFilter: intent.archivedFilter ?? 'all',
     textSearch: usableTextSearch(intent.textSearch, message, (filters?.length ?? 0) > 0),
@@ -235,6 +254,7 @@ export function parsePromotionListIntentHeuristic(message: string): {
 } {
   const text = message.trim();
   const customAttributeFilters = parseCustomAttributeFilters(text);
+  const detailFields = parseDetailFields(text);
   const promotionId = extractPromotionIdForInspect(text);
 
   const isAudit = AUDIT_VERBS.test(text);
@@ -247,12 +267,15 @@ export function parsePromotionListIntentHeuristic(message: string): {
         kind: 'inspect',
         promotionId,
         customAttributeFilters: customAttributeFilters.length ? customAttributeFilters : undefined,
+        detailFields: detailFields.length ? detailFields : undefined,
       },
     };
   }
 
-  const kind: PromotionListIntent['kind'] = isAudit ? 'audit' : 'list';
+  const qualifierQuestion = /\b(campaigns?|coupons?|customer groups?|source codes?)\b/i.test(text);
+  const kind: PromotionListIntent['kind'] = isAudit ? 'audit' : qualifierQuestion ? 'inspect' : 'list';
   const statusFilter = parseStatusFilter(text);
+  const scheduleFilter = parseScheduleFilter(text) ?? 'all';
   const classFilter = parseClassFilter(text);
 
   let textSearch: string | undefined;
@@ -267,6 +290,7 @@ export function parsePromotionListIntentHeuristic(message: string): {
     isAudit ||
     customAttributeFilters.length > 0 ||
     statusFilter !== 'all' ||
+    scheduleFilter !== 'all' ||
     classFilter !== 'all' ||
     Boolean(textSearch);
 
@@ -275,9 +299,11 @@ export function parsePromotionListIntentHeuristic(message: string): {
     intent: {
       kind,
       statusFilter,
+      scheduleFilter,
       classFilter,
       textSearch,
       customAttributeFilters: customAttributeFilters.length ? customAttributeFilters : undefined,
+      detailFields: detailFields.length ? detailFields : undefined,
     },
   };
 }
@@ -552,6 +578,8 @@ export async function runChatTurn(params: {
     if (!current.length) intent.customAttributeFilters = extracted.length ? withoutContext(extracted) : undefined;
     else if (extra.length) intent.customAttributeFilters = withoutContext([...current, ...extra]);
     else intent.customAttributeFilters = withoutContext(current);
+    intent.customAttributeFilters = sanitizeSpokenFilters(params.message, intent.customAttributeFilters);
+    intent.detailFields = bindDetailFields(parseDetailFields(params.message), catalogAttributes);
     intent = reconcileIntentWithMessage(intent, params.message);
 
     const preview = groupResolvedFilters(
@@ -707,6 +735,7 @@ function readStoredIntent(value: unknown): PromotionListIntent | null {
 function describeInterpretation(source: string, plan: PromotionListIntent, note?: string): string {
   const lines = [`Parser: ${source}`, `Kind: ${plan.kind || 'list'}`];
   if (plan.statusFilter && plan.statusFilter !== 'all') lines.push(`Status: ${plan.statusFilter}`);
+  if (plan.scheduleFilter && plan.scheduleFilter !== 'all') lines.push(`Schedule: ${plan.scheduleFilter}`);
   if (plan.classFilter && plan.classFilter !== 'all') lines.push(`Class: ${plan.classFilter}`);
   if (plan.archivedFilter && plan.archivedFilter !== 'all') lines.push(`Archived: ${plan.archivedFilter}`);
   if (plan.match) lines.push(`Match: ${plan.match}`);
@@ -817,6 +846,7 @@ function describeRetainedFilters(intent: PromotionListIntent | undefined): strin
   const bits: string[] = [];
   if (intent.statusFilter === 'enabled') bits.push('enabled promotions');
   if (intent.statusFilter === 'disabled') bits.push('disabled promotions');
+  if (intent.scheduleFilter && intent.scheduleFilter !== 'all') bits.push(`schedule ${intent.scheduleFilter}`);
   if (intent.classFilter && intent.classFilter !== 'all') bits.push(`${intent.classFilter} class`);
   if (intent.archivedFilter === 'archived') bits.push('archived');
   if (intent.archivedFilter === 'not_archived') bits.push('not archived');
@@ -824,6 +854,16 @@ function describeRetainedFilters(intent: PromotionListIntent | undefined): strin
     bits.push(`${filter.resolvedKey || filter.attribute} ${filter.operator} ${filter.value ?? ''}`.trim());
   }
   return bits.length ? `Other filters I will still apply: ${bits.join('; ')}.` : '';
+}
+
+function bindDetailFields(phrases: string[], catalog: CatalogAttributeInfo[]): string[] | undefined {
+  const keys: string[] = [];
+  for (const phrase of phrases) {
+    const best = rankAttributeMatches(phrase, catalog, 1)[0];
+    keys.push(best && best.score >= 70 ? best.key : phrase);
+  }
+  const unique = [...new Set(keys)];
+  return unique.length ? unique : undefined;
 }
 
 function unresolvedFieldReply(filters: ResolvedCustomFilter[], catalog: CatalogAttributeInfo[]): string {
@@ -868,6 +908,7 @@ function intentToStructuredQuery(intent: PromotionListIntent): StructuredPromoti
       ? { field: intent.sort.resolvedKey || intent.sort.field, direction: intent.sort.direction }
       : undefined,
     enabled: intent.statusFilter === 'enabled' ? true : intent.statusFilter === 'disabled' ? false : undefined,
+    ...queryScheduleFields(intent.scheduleFilter),
     archived: intent.archivedFilter === 'archived' ? true : intent.archivedFilter === 'not_archived' ? false : undefined,
     promotionClass: intent.classFilter && intent.classFilter !== 'all' ? intent.classFilter : undefined,
     customAttributes: customAttributes.length ? customAttributes : undefined,

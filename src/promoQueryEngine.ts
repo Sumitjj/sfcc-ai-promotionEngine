@@ -1,5 +1,10 @@
 import { PromotionRecord } from './scapiClient.js';
-import { attributeNameCandidates, CustomAttributeOperator } from './promotionFilter.js';
+import {
+  attributeNameCandidates,
+  CustomAttributeOperator,
+  promotionScheduleMatches,
+  ScheduleFilter,
+} from './promotionFilter.js';
 import {
   attributeTextRelation,
   collectCustomAttributeCatalog,
@@ -41,6 +46,7 @@ export interface StructuredPromotionQuery {
   customAttributes?: CustomAttributeCriterion[];
   archived?: boolean;
   activeOnDate?: string;
+  schedule?: Exclude<ScheduleFilter, 'all'>;
   dateRange?: { start?: string; end?: string };
   match?: 'and' | 'or';
   sort?: { field: string; direction: 'asc' | 'desc' };
@@ -348,7 +354,12 @@ function matchesExact(
   if (query.promotionClass && query.promotionClass.toLowerCase() !== 'all') {
     clauses.push(String(promo.promotionClass || '').toLowerCase() === query.promotionClass.toLowerCase());
   }
-  if (query.activeOnDate || query.dateRange?.start || query.dateRange?.end) {
+  if (query.schedule) {
+    const point = query.activeOnDate ? Date.parse(query.activeOnDate) : Date.now();
+    clauses.push(
+      promotionScheduleMatches(promo.startDate, promo.endDate, query.schedule, Number.isNaN(point) ? Date.now() : point)
+    );
+  } else if (query.activeOnDate || query.dateRange?.start || query.dateRange?.end) {
     clauses.push(withinSchedule(promo, query));
   }
   for (const criterion of query.customAttributes ?? []) {

@@ -1,4 +1,4 @@
-import { PromotionListIntent } from './promotionFilter.js';
+import { PromotionListIntent, queryScheduleFields } from './promotionFilter.js';
 import {
   attributeTextRelation,
   AttributeTextRelation,
@@ -149,6 +149,10 @@ export function auditQueryClauses(
   if (intent.statusFilter === 'enabled' || intent.statusFilter === 'disabled') {
     const next = queryPromotions(current, { enabled: intent.statusFilter === 'enabled' }).exactRecords;
     push(`status ${intent.statusFilter}`, next);
+  }
+  if (intent.scheduleFilter && intent.scheduleFilter !== 'all') {
+    const next = queryPromotions(current, queryScheduleFields(intent.scheduleFilter)).exactRecords;
+    push(`schedule ${intent.scheduleFilter}`, next);
   }
   if (intent.classFilter && intent.classFilter !== 'all') {
     const next = queryPromotions(current, { promotionClass: intent.classFilter }).exactRecords;

@@ -21,6 +21,8 @@ const ATTRIBUTE_PHRASE_NOISE = new Set([
   'configuration',
   'set',
   'flag',
+  'of',
+  'for',
 ]);
 
 export interface CatalogAttributeInfo {

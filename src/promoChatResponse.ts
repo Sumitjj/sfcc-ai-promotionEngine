@@ -75,13 +75,24 @@ function fieldPreview(value: unknown): string {
   return 'set';
 }
 
-function matchedValueLines(promotions: PromotionRecord[], filters: CustomAttributeFilter[]): string[] {
-  const keys = [...new Set(filters.map((filter) => filter.resolvedKey).filter((key): key is string => Boolean(key)))].slice(0, 4);
+function matchedValueLines(
+  promotions: PromotionRecord[],
+  filters: CustomAttributeFilter[],
+  detailFields: string[] = []
+): string[] {
+  const keys = [
+    ...new Set([
+      ...filters.map((filter) => filter.resolvedKey).filter((key): key is string => Boolean(key)),
+      ...detailFields,
+    ]),
+  ].slice(0, 6);
   if (!keys.length || !promotions.length) return [];
-  return promotions.slice(0, 5).map((promo) => {
+  const lines = promotions.slice(0, 12).map((promo) => {
     const bits = keys.map((key) => `${key}=${fieldPreview(promo[key])}`);
     return `- \`${promo.id || 'promotion'}\` — ${bits.join(', ')}`;
   });
+  if (promotions.length > 12) lines.push(`- ${promotions.length - 12} more are in the catalog.`);
+  return lines;
 }
 
 function enabledSplit(promotions: PromotionRecord[]): { enabled: number; disabled: number } {
@@ -148,6 +159,9 @@ export function formatDirectQueryReplyBrief(
   if (intent.statusFilter && intent.statusFilter !== 'all') {
     criteria.push(`status: **${intent.statusFilter}**`);
   }
+  if (intent.scheduleFilter === 'active_now') criteria.push('schedule: **running now**');
+  if (intent.scheduleFilter === 'upcoming') criteria.push('schedule: **upcoming**');
+  if (intent.scheduleFilter === 'expired') criteria.push('schedule: **expired**');
   if (intent.classFilter && intent.classFilter !== 'all') {
     criteria.push(`class: **${intent.classFilter}**`);
   }
@@ -162,7 +176,7 @@ export function formatDirectQueryReplyBrief(
   if (criteria.length) {
     parts.push(['**Filters applied**', '', ...criteria.map((c) => `- ${c}`)].join('\n'));
   }
-  const evidence = matchedValueLines(promotions, intent.customAttributeFilters ?? []);
+  const evidence = matchedValueLines(promotions, intent.customAttributeFilters ?? [], intent.detailFields ?? []);
   if (evidence.length) {
     parts.push(['**Matched values**', ...evidence].join('\n'));
   }

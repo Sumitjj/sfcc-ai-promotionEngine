@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SfccRuntimeConfig } from './auth.js';
 import {
-  fetchPromotionSearchMeta,
   getPromotionById,
   PromotionRecord,
   searchPromotions,
@@ -192,18 +191,15 @@ export interface GetPromotionCacheOptions {
   forceRefresh?: boolean;
   allowStale?: boolean;
   trace?: ScapiTraceCollector;
-  /** When true, compare remote total to cached version before reuse. */
-  verifyRemoteVersion?: boolean;
 }
 
 export interface GetPromotionCacheResult {
   cache: PromotionSiteCache;
   storage: PromotionCacheStorage;
   source: 'cache' | 'refreshed';
-  versionMatch?: boolean;
   /** True when reused past TTL but still served locally (no SCAPI). */
   stale?: boolean;
-  /** Human-readable outcome for UI (fetch-updated). */
+  /** Human-readable outcome for the catalog status. */
   message?: string;
 }
 
@@ -243,37 +239,6 @@ export async function getPromotionCache(
 
   const expired = isCacheEntryExpired(entry);
 
-  if (options?.verifyRemoteVersion) {
-    const meta = await fetchPromotionSearchMeta(cfg, options?.trace);
-    const remoteVersion = computeCatalogVersion(meta.total, meta.hits);
-    if (remoteVersion !== entry.version) {
-      const refreshed = await refreshPromotionCache(cfg, {
-        trace: options?.trace,
-        reason: 'version-mismatch',
-      });
-      return {
-        cache: refreshed.cache,
-        storage: refreshed.storage,
-        source: 'refreshed',
-        versionMatch: false,
-        message: 'SFCC catalog changed — refreshed local cache.',
-      };
-    }
-    if (options?.trace) {
-      recordCacheTrace(options.trace, entry, 'cache', storage);
-    }
-    return {
-      cache: entry,
-      storage,
-      source: 'cache',
-      versionMatch: true,
-      stale: expired,
-      message: expired
-        ? 'Already on latest version (serving local cache past TTL).'
-        : 'Already on latest version.',
-    };
-  }
-
   if (expired && options?.allowStale !== false) {
     if (options?.trace) {
       recordCacheTrace(options.trace, entry, 'cache', storage);
@@ -283,7 +248,7 @@ export async function getPromotionCache(
       storage,
       source: 'cache',
       stale: true,
-      message: 'Serving local cache (past TTL). Use Fetch updated or Sync to refresh from SFCC.',
+      message: 'Serving local cache (past TTL). Use Sync to refresh from SFCC.',
     };
   }
 
@@ -386,22 +351,11 @@ export async function getPromotionCatalogForChat(
       source: 'cache',
       stale,
       message: stale
-        ? 'Chat using local cache (stale). Fetch updated to sync with SFCC.'
+        ? 'Chat using local cache (stale). Use Sync to refresh from SFCC.'
         : 'Chat using local cache.',
     };
   }
-  return getPromotionCache(cfg, { allowStale: true, verifyRemoteVersion: false });
-}
-
-export async function fetchUpdatedPromotions(
-  cfg?: Partial<SfccRuntimeConfig>,
-  trace?: ScapiTraceCollector
-): Promise<GetPromotionCacheResult> {
-  return getPromotionCache(cfg, {
-    verifyRemoteVersion: true,
-    allowStale: true,
-    trace,
-  });
+  return getPromotionCache(cfg, { allowStale: true });
 }
 
 export function recordCacheTrace(

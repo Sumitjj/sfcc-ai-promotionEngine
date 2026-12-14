@@ -16,7 +16,7 @@ Production: `npm run build && npm start`.
 
 - **AI Assistant** — Gemini parses intent; list/filter runs against the local promotion cache (minimal SCAPI per chat turn).
 - **Explorer** — Dashboard table, column filters, promotion CRUD via UI modals.
-- **Cache** — Sync / Fetch updated; 24h TTL (`PROMO_CACHE_*` in `.env.example`).
+- **Cache** — Sync reloads the catalog from SFCC; 24h TTL (`PROMO_CACHE_*` in `.env.example`).
 
 ## Notes
 

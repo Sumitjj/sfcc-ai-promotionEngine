@@ -6,9 +6,19 @@ import { ScapiTraceCollector, bodyForScapiTrace } from './scapiTrace.js';
 export type PromotionClass = 'product' | 'order' | 'shipping';
 export type PromotionExclusivity = 'no' | 'class' | 'global';
 
+export interface MarkupText {
+  source?: string;
+  markup?: string;
+}
+
 export interface LocalizedText {
   default?: string;
   [locale: string]: string | undefined;
+}
+
+export interface LocalizedMarkup {
+  default?: MarkupText;
+  [locale: string]: MarkupText | undefined;
 }
 
 export interface PromotionAssignmentInformation {
@@ -29,7 +39,7 @@ export interface PromotionRecord {
   searchable?: boolean;
   archived?: boolean;
   exclusivity?: PromotionExclusivity;
-  calloutMsg?: LocalizedText | string;
+  calloutMsg?: LocalizedText | LocalizedMarkup | string;
   currency?: string;
   currencyCode?: string;
   creationDate?: string;
@@ -44,15 +54,18 @@ export interface PromotionRecord {
 
 export interface UpsertPromotionInput {
   promotionId: string;
-  name: string;
+  name: LocalizedText | string;
   promotionClass: PromotionClass;
   enabled: boolean;
   searchable?: boolean;
   archived?: boolean;
   exclusivity?: PromotionExclusivity;
-  calloutMsg?: string;
+  calloutMsg?: LocalizedText | LocalizedMarkup | string;
   discountNote?: string;
   siteId?: string;
+  disableGloballyExcluded?: boolean;
+  tags?: string[];
+  customAttributes?: Record<string, string | number | boolean>;
 }
 
 export interface SearchPromotionsResult {
@@ -197,22 +210,6 @@ export async function searchPromotions(
   };
 }
 
-export interface PromotionSearchMeta {
-  total: number;
-  hits: PromotionRecord[];
-}
-
-/**
- * Fetches catalog total + promotion rows for version comparison before reuse.
- */
-export async function fetchPromotionSearchMeta(
-  cfg?: Partial<SfccRuntimeConfig>,
-  trace?: ScapiTraceCollector
-): Promise<PromotionSearchMeta> {
-  const result = await searchPromotions(cfg, trace ? { trace } : undefined);
-  return { total: result.total, hits: result.hits };
-}
-
 /**
  * getPromotionDiscountRule response.
  * https://developer.salesforce.com/docs/commerce/commerce-api/references/promotions?meta=getPromotionDiscountRule
@@ -336,6 +333,51 @@ export async function getPromotionById(
   return scapiBody as PromotionRecord;
 }
 
+function asLocalized(value: LocalizedText | string | undefined): LocalizedText | undefined {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return text ? { default: text } : undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  const out: LocalizedText = {};
+  for (const [locale, text] of Object.entries(value)) {
+    if (typeof text === 'string') out[locale] = text;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function asCalloutMarkup(
+  value: LocalizedText | LocalizedMarkup | string | undefined
+): LocalizedMarkup | undefined {
+  if (typeof value === 'string') {
+    const source = value.trim();
+    return source ? { default: { source } } : undefined;
+  }
+  if (!value || typeof value !== 'object') return undefined;
+  const out: LocalizedMarkup = {};
+  for (const [locale, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') {
+      const source = entry.trim();
+      if (source) out[locale] = { source };
+      continue;
+    }
+    if (!entry || typeof entry !== 'object') continue;
+    const source = typeof entry.source === 'string' ? entry.source.trim() : '';
+    const markup = typeof entry.markup === 'string' ? entry.markup.trim() : '';
+    const text = source || markup;
+    if (text) out[locale] = { source: text };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function defaultLocaleText(value: LocalizedText | undefined): string {
+  if (!value) return '';
+  const preferred = value.default?.trim();
+  if (preferred) return preferred;
+  const first = Object.values(value).find((text) => typeof text === 'string' && text.trim());
+  return typeof first === 'string' ? first.trim() : '';
+}
+
 /**
  * Salesforce SCAPI createPromotion (PUT /organizations/{organizationId}/promotions/{id})
  * Reference: https://developer.salesforce.com/docs/commerce/commerce-api/references/promotions?meta=createPromotion
@@ -348,7 +390,7 @@ export async function upsertPromotion(
   const trace = options?.trace;
   const token = await getAccessToken(cfg, trace);
   const { baseUrl, siteId: defaultSite } = getBase(cfg);
-  const siteId = (input.siteId || defaultSite).trim();
+  const siteId = defaultSite;
 
   const rawId = String(input.promotionId ?? '').trim();
   if (!rawId) {
@@ -356,34 +398,37 @@ export async function upsertPromotion(
   }
   const id = sanitizePromoId(rawId);
 
-  const cleanName = String(input.name ?? '').trim();
-  if (!cleanName) {
+  const cleanName = asLocalized(input.name);
+  const nameText = defaultLocaleText(cleanName);
+  if (!nameText) {
     throw new Error('Promotion name is required.');
   }
 
   const promotionClass = normalizePromotionClass(input.promotionClass);
   const exclusivity = normalizeExclusivity(input.exclusivity);
-
-  const calloutText =
-    String(input.calloutMsg ?? '').trim() || String(input.discountNote ?? '').trim();
+  const callout = asCalloutMarkup(input.calloutMsg) || asCalloutMarkup(input.discountNote);
 
   const payload: Record<string, unknown> = {
-    name: { default: cleanName },
+    name: cleanName,
     promotionClass,
     enabled: Boolean(input.enabled),
   };
 
-  if (typeof input.searchable === 'boolean') {
-    payload.searchable = input.searchable;
+  if (typeof input.searchable === 'boolean') payload.searchable = input.searchable;
+  if (typeof input.archived === 'boolean') payload.archived = input.archived;
+  if (typeof input.disableGloballyExcluded === 'boolean') {
+    payload.disableGloballyExcluded = input.disableGloballyExcluded;
   }
-  if (typeof input.archived === 'boolean') {
-    payload.archived = input.archived;
-  }
-  if (exclusivity) {
-    payload.exclusivity = exclusivity;
-  }
-  if (calloutText) {
-    payload.calloutMsg = { default: calloutText };
+  if (exclusivity) payload.exclusivity = exclusivity;
+  if (callout) payload.calloutMsg = callout;
+  if (Array.isArray(input.tags)) payload.tags = input.tags;
+  if (input.customAttributes) {
+    for (const [key, value] of Object.entries(input.customAttributes)) {
+      if (!key.startsWith('c_')) continue;
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        payload[key] = value;
+      }
+    }
   }
 
   const url = `${baseUrl}/promotions/${encodeURIComponent(id)}?siteId=${encodeURIComponent(siteId)}`;
@@ -428,14 +473,13 @@ export async function upsertPromotion(
   if (!text) {
     return {
       id,
-      name: { default: cleanName },
+      name: cleanName,
       promotionClass,
       enabled: Boolean(input.enabled),
       searchable: input.searchable,
       archived: input.archived,
       exclusivity,
-      calloutMsg: calloutText ? { default: calloutText } : undefined,
-      discountSummary: input.discountNote?.trim() || undefined,
+      calloutMsg: callout,
     };
   }
 
@@ -443,7 +487,6 @@ export async function upsertPromotion(
   return {
     ...parsed,
     id: String(parsed.id || id),
-    discountSummary: input.discountNote?.trim() || undefined,
   };
 }
 

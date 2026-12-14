@@ -11,58 +11,82 @@
 <body>
   <div class="app-shell" id="dashboard">
     <header class="app-header">
-      <div class="app-header__brand">
-        <div class="app-header__logo" aria-hidden="true">
-          <svg width="32" height="32" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="28" height="28" rx="8" fill="url(#lg)"/>
-            <path d="M8 18V10h3v8H8zm4.5-5h3v5h-3v-5zm4.5 3h3v2h-3v-2z" fill="white" fill-opacity="0.95"/>
-            <defs><linearGradient id="lg" x1="0" y1="0" x2="28" y2="28"><stop stop-color="#3b82f6"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs>
-          </svg>
+      <div class="app-header__bar">
+        <div class="app-header__brand">
+          <div class="app-header__logo" aria-hidden="true">
+            <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <g fill="#00A1E0">
+                <ellipse cx="13.2" cy="20.6" rx="6.5" ry="5.7"/>
+                <ellipse cx="19.8" cy="16.2" rx="7.6" ry="6.7"/>
+                <ellipse cx="26" cy="20.2" rx="5.7" ry="5.1"/>
+                <rect x="8" y="18.8" width="19.6" height="7.4" rx="3.6"/>
+              </g>
+            </svg>
+          </div>
+          <div>
+            <h1 class="app-header__title">Commerce Pilot</h1>
+          </div>
         </div>
-        <div>
-          <h1 class="app-header__title">AI Promotion Engine</h1>
-          <!-- <p id="targetBadge" class="app-header__env" title="Site · Org">RefArch</p> -->
+        <div class="app-header__actions">
+          <span id="statusText" class="status-pill" title="Status">Ready</span>
+          <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="openSettingsModal()">Settings</button>
+          <button type="button" class="btn-dash btn-dash--primary btn-dash--sm" onclick="loadPromotions({ forceRefresh: true })">Sync</button>
+          <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm app-header__chat-toggle" id="chatToggle" onclick="toggleMobileChat()" aria-expanded="false">Chat</button>
         </div>
-      </div>
-      <div class="app-header__actions">
-        <span id="statusText" class="status-pill" title="Status">Ready</span>
-        <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="openSettingsModal()">Settings</button>
-        <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="testConnection()">Test</button>
-        <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="fetchUpdatedPromotions()">Fetch updated</button>
-        <button type="button" class="btn-dash btn-dash--primary btn-dash--sm" onclick="loadPromotions({ forceRefresh: true })">Sync</button>
-        <button type="button" class="btn-dash btn-dash--ghost btn-dash--sm app-header__chat-toggle" id="chatToggle" onclick="toggleMobileChat()" aria-expanded="false">Chat</button>
       </div>
       <div class="header-stats" aria-label="Catalog totals">
-        <span class="header-stat kpi-card" style="--i:0">
-          <span class="header-stat__dot header-stat__dot--total" aria-hidden="true"></span>
-          <span class="header-stat__label">Total</span>
-          <strong id="kpiTotal" class="header-stat__value">—</strong>
-        </span>
-        <span class="header-stat kpi-card" style="--i:1">
-          <span class="header-stat__dot header-stat__dot--success" aria-hidden="true"></span>
-          <span class="header-stat__label">Enabled</span>
-          <strong id="kpiEnabled" class="header-stat__value header-stat__value--success">—</strong>
-        </span>
-        <span class="header-stat kpi-card" style="--i:2">
-          <span class="header-stat__dot header-stat__dot--danger" aria-hidden="true"></span>
-          <span class="header-stat__label">Disabled</span>
-          <strong id="kpiDisabled" class="header-stat__value header-stat__value--danger">—</strong>
-        </span>
-        <span class="header-stat kpi-card" style="--i:3">
-          <span class="header-stat__dot header-stat__dot--product" aria-hidden="true"></span>
-          <span class="header-stat__label">Product</span>
-          <strong id="kpiProduct" class="header-stat__value header-stat__value--product">—</strong>
-        </span>
-        <span class="header-stat kpi-card" style="--i:4">
-          <span class="header-stat__dot header-stat__dot--order" aria-hidden="true"></span>
-          <span class="header-stat__label">Order</span>
-          <strong id="kpiOrder" class="header-stat__value header-stat__value--order">—</strong>
-        </span>
-        <span class="header-stat kpi-card" style="--i:5">
-          <span class="header-stat__dot header-stat__dot--shipping" aria-hidden="true"></span>
-          <span class="header-stat__label">Shipping</span>
-          <strong id="kpiShipping" class="header-stat__value header-stat__value--shipping">—</strong>
-        </span>
+        <div class="header-stat-group">
+          <p class="header-stat-group__title">Status</p>
+          <div class="header-stat-group__row">
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--total" aria-hidden="true"></span>
+                <strong id="kpiTotal" class="header-stat__value">—</strong>
+              </span>
+              <span class="header-stat__label">Total</span>
+            </span>
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--success" aria-hidden="true"></span>
+                <strong id="kpiEnabled" class="header-stat__value header-stat__value--success">—</strong>
+              </span>
+              <span class="header-stat__label">Enabled</span>
+            </span>
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--danger" aria-hidden="true"></span>
+                <strong id="kpiDisabled" class="header-stat__value header-stat__value--danger">—</strong>
+              </span>
+              <span class="header-stat__label">Disabled</span>
+            </span>
+          </div>
+        </div>
+        <div class="header-stat-group">
+          <p class="header-stat-group__title">Class</p>
+          <div class="header-stat-group__row">
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--product" aria-hidden="true"></span>
+                <strong id="kpiProduct" class="header-stat__value header-stat__value--product">—</strong>
+              </span>
+              <span class="header-stat__label">Product</span>
+            </span>
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--order" aria-hidden="true"></span>
+                <strong id="kpiOrder" class="header-stat__value header-stat__value--order">—</strong>
+              </span>
+              <span class="header-stat__label">Order</span>
+            </span>
+            <span class="header-stat kpi-card">
+              <span class="header-stat__figure">
+                <span class="header-stat__mark header-stat__mark--shipping" aria-hidden="true"></span>
+                <strong id="kpiShipping" class="header-stat__value header-stat__value--shipping">—</strong>
+              </span>
+              <span class="header-stat__label">Shipping</span>
+            </span>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -79,7 +103,7 @@
               <span class="search-icon" aria-hidden="true">⌕</span>
               <input id="searchInput" type="search" class="form-control form-control-sm field-dash" placeholder="Search ID or name…" oninput="renderGrid()" autocomplete="off" />
             </div>
-            <button type="button" id="clearFiltersBtn" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="clearAllTableFilters()" title="Reset search and column filters">
+            <button type="button" id="clearFiltersBtn" class="btn-dash btn-dash--ghost btn-dash--sm" onclick="clearAllTableFilters()" title="No filters to clear" disabled>
               Clear filters
             </button>
           </div>
@@ -128,7 +152,7 @@
                       </div>
                     </th>
                     <th scope="col" class="col-assignment">Campaign</th>
-                    <th scope="col" class="col-actions">Actions</th>
+                    <th scope="col" class="col-actions">Delete</th>
                   </tr>
                 </thead>
                 <tbody id="promoGridBody"></tbody>
@@ -163,7 +187,6 @@
     </main>
   </div>
 
-  <div id="promoActionsFlyout" class="table-flyout" hidden role="menu" aria-label="Promotion actions"></div>
   <div id="columnFilterFlyout" class="table-flyout table-flyout--filter" hidden aria-label="Column filter"></div>
 
   <div class="modal fade" id="settingsModal" tabindex="-1" aria-labelledby="settingsModalLabel" aria-hidden="true">
@@ -235,7 +258,14 @@
                     <h2 id="viewPromoTitle" class="promo-view__title">Loading…</h2>
                     <p id="viewPromoStatus" class="promo-view__status">Loading promotion…</p>
                   </div>
-                  <div id="viewPromoChips" class="promo-view__chips"></div>
+                  <div class="promo-view__meta-row">
+                    <div id="viewPromoChips" class="promo-view__chips"></div>
+                    <label class="promo-enable" for="promoEnabledToggle">
+                      <input id="promoEnabledToggle" type="checkbox" onchange="onModalToggleEnable(this)" />
+                      <span class="promo-enable__track" aria-hidden="true"></span>
+                      <span id="promoEnableToggleLabel">Offline</span>
+                    </label>
+                  </div>
                 </header>
                 <div class="promo-view__tabs" role="tablist">
                   <button type="button" class="promo-view__tab is-active" data-view-section="overview" onclick="showPromotionViewSection('overview')">Overview</button>
@@ -249,16 +279,7 @@
               </div>
               <div class="promo-view__canvas">
                 <section id="viewSectionOverview" class="promo-view__section">
-                  <div class="promo-view__grid">
-                    <article class="promo-view__card">
-                      <h3 class="promo-view__card-title">System attributes</h3>
-                      <div id="viewSystemAttrs" class="promo-attr-table-wrap"></div>
-                    </article>
-                    <article class="promo-view__card">
-                      <h3 class="promo-view__card-title">Custom attributes</h3>
-                      <div id="viewCustomAttrs" class="promo-attr-table-wrap"></div>
-                    </article>
-                  </div>
+                  <div id="viewOverview" class="promo-view__stack"></div>
                 </section>
                 <section id="viewSectionCommercial" class="promo-view__section d-none">
                   <div id="viewCommercial" class="promo-view__stack"></div>
@@ -294,44 +315,6 @@
                     <div id="viewApiRefined" class="promo-api-pane d-none"></div>
                   </div>
                 </section>
-              </div>
-            </div>
-            <div id="promoFormPanel" class="d-none">
-              <div class="row g-3">
-                <div class="col-md-6">
-                  <label for="crudPromoId" class="form-label small fw-semibold">Promotion ID</label>
-                  <input id="crudPromoId" type="text" class="form-control form-control-sm" required />
-                  <div id="crudPromoIdHelp" class="form-text">Unique ID for SCAPI PUT.</div>
-                </div>
-                <div class="col-md-6">
-                  <label for="crudPromoName" class="form-label small fw-semibold">Display name</label>
-                  <input id="crudPromoName" type="text" class="form-control form-control-sm" required />
-                </div>
-                <div class="col-md-4">
-                  <label for="crudPromoClass" class="form-label small fw-semibold">Class</label>
-                  <select id="crudPromoClass" class="form-select form-select-sm">
-                    <option value="product">product</option>
-                    <option value="order">order</option>
-                    <option value="shipping">shipping</option>
-                  </select>
-                </div>
-                <div class="col-md-4">
-                  <label for="crudPromoExclusivity" class="form-label small fw-semibold">Exclusivity</label>
-                  <select id="crudPromoExclusivity" class="form-select form-select-sm">
-                    <option value="">Default</option>
-                    <option value="no">no</option>
-                    <option value="class">class</option>
-                    <option value="global">global</option>
-                  </select>
-                </div>
-                <div class="col-md-4">
-                  <label for="crudPromoDiscountNote" class="form-label small fw-semibold">Discount note</label>
-                  <input id="crudPromoDiscountNote" type="text" class="form-control form-control-sm" />
-                </div>
-                <div class="col-12">
-                  <label for="crudPromoCallout" class="form-label small fw-semibold">Callout</label>
-                  <input id="crudPromoCallout" type="text" class="form-control form-control-sm" />
-                </div>
               </div>
             </div>
             <div id="promoDeletePanel" class="d-none">
