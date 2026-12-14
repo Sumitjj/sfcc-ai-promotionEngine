@@ -145,6 +145,18 @@ check('running, upcoming, and expired use the promotion dates', () => {
   assert.deepEqual(ids('expired'), ['past']);
 });
 
+check('not having a field as a multi-word value stays a full not-equals filter', () => {
+  const { intent } = parsePromotionListIntentHeuristic(
+    'how many promotion are not having the offer type as fill the bag'
+  );
+  assert.equal(intent.kind, 'count');
+  const filters = intent.customAttributeFilters ?? [];
+  assert.equal(filters.length, 1);
+  assert.match(filters[0]?.attribute ?? '', /offer type/i);
+  assert.equal(filters[0]?.operator, 'not_equals');
+  assert.equal(filters[0]?.value, 'fill the bag');
+});
+
 check('an unbound clause retries once', () => {
   assert.equal(shouldRetryIntent(1, false), true);
   assert.equal(shouldRetryIntent(1, true), false);

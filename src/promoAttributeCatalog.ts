@@ -1,29 +1,8 @@
 import { CustomAttributeFilter } from './promotionFilter.js';
 import { PromotionRecord } from './scapiClient.js';
+import { ATTRIBUTE_PHRASE_NOISE } from './training/merchant-language.js';
 
 const SKIP_INDEX_KEYS = new Set(['hit']);
-
-const ATTRIBUTE_PHRASE_NOISE = new Set([
-  'a',
-  'an',
-  'the',
-  'attribute',
-  'attributes',
-  'value',
-  'values',
-  'field',
-  'fields',
-  'property',
-  'properties',
-  'custom',
-  'system',
-  'configured',
-  'configuration',
-  'set',
-  'flag',
-  'of',
-  'for',
-]);
 
 export interface CatalogAttributeInfo {
   key: string;

@@ -41,6 +41,7 @@ import {
   resolveCustomFiltersAgainstCatalog,
   ResolvedCustomFilter,
 } from './promoAttributeCatalog.js';
+import { FOLLOW_UP_MENTION, isQualifierLabel, QUALIFIER_MENTION } from './training/merchant-language.js';
 
 export type ChatRoute = 'direct_promotion_query' | 'agent_crud';
 
@@ -130,7 +131,7 @@ export function reconcileIntentWithMessage(
   const filters = intent.customAttributeFilters;
   const spokenMatch = parseQueryMatch(message);
   const spokenSort = parseQuerySort(message);
-  const qualifierQuestion = /\b(campaigns?|coupons?|customer groups?|source codes?)\b/i.test(message);
+  const qualifierQuestion = QUALIFIER_MENTION.test(message);
   const kind =
     intent.kind === 'count' || intent.kind === 'audit'
       ? intent.kind
@@ -212,7 +213,7 @@ export function classifyChatRoute(message: string, hasPriorPlan = false): ChatRo
   const text = message.trim();
   if (!text) return 'agent_crud';
 
-  if (/\b(campaigns?|coupons?|source codes?|customer groups?)\b/i.test(text) && !/\b(create|delete|remove)\b/i.test(text)) {
+  if (QUALIFIER_MENTION.test(text) && !/\b(create|delete|remove)\b/i.test(text)) {
     return 'direct_promotion_query';
   }
 
@@ -241,7 +242,7 @@ export function classifyChatRoute(message: string, hasPriorPlan = false): ChatRo
     return 'direct_promotion_query';
   }
 
-  if (hasPriorPlan && !MUTATION_VERBS.test(text) && /\b(only|now|instead|same|those|ones|also|too|but|except|without|just)\b/i.test(text)) {
+  if (hasPriorPlan && !MUTATION_VERBS.test(text) && FOLLOW_UP_MENTION.test(text)) {
     return 'direct_promotion_query';
   }
 
@@ -272,8 +273,14 @@ export function parsePromotionListIntentHeuristic(message: string): {
     };
   }
 
-  const qualifierQuestion = /\b(campaigns?|coupons?|customer groups?|source codes?)\b/i.test(text);
-  const kind: PromotionListIntent['kind'] = isAudit ? 'audit' : qualifierQuestion ? 'inspect' : 'list';
+  const qualifierQuestion = QUALIFIER_MENTION.test(text);
+  const kind: PromotionListIntent['kind'] = isAudit
+    ? 'audit'
+    : /\bhow\s+many\b/i.test(text)
+      ? 'count'
+      : qualifierQuestion
+        ? 'inspect'
+        : 'list';
   const statusFilter = parseStatusFilter(text);
   const scheduleFilter = parseScheduleFilter(text) ?? 'all';
   const classFilter = parseClassFilter(text);
@@ -691,7 +698,7 @@ export async function runChatTurn(params: {
   if (incoming) {
     reply = `Confirmed. Filtering where \`${incoming.attributeKey}\` ${incoming.operator} \`${String(incoming.value ?? '')}\`.\n\n${reply}`;
   }
-  if (/\b(campaigns?|coupons?|source codes?|customer groups?)\b/i.test(params.message) || intent.kind === 'inspect') {
+  if (QUALIFIER_MENTION.test(params.message) || intent.kind === 'inspect') {
     const blocks: string[] = [];
     for (const promo of decision.exactRecords.slice(0, 3)) {
       const context = await loadPromotionCommercialContext(promo, params.sfccConfig, trace);
@@ -878,8 +885,7 @@ function unresolvedFieldReply(filters: ResolvedCustomFilter[], catalog: CatalogA
 }
 
 function isCommercialContextAttribute(name: string): boolean {
-  const cleaned = name.replace(/^(and|or|with|where|plus|the)\s+/i, '').trim();
-  return /^(campaigns?|coupons?|customer groups?|source codes?(?:\s+groups?)?|assigned promotions?)$/i.test(cleaned);
+  return isQualifierLabel(name);
 }
 
 function mentionedPromotionId(message: string, records: PromotionRecord[]): string | undefined {

@@ -1,4 +1,16 @@
 import { CustomAttributeFilter } from './promotionFilter.js';
+import {
+  ACTIVE_NOW_SCHEDULE,
+  EXCLUSIVITY_PHRASES,
+  EXPIRED_SCHEDULE,
+  isQualifierLabel,
+  LIVE_WORD,
+  NEGATION_BEFORE_CLAUSE,
+  PROMOTION_WORD,
+  QUESTION_WORDS,
+  SCHEDULED_WORD,
+  UPCOMING_SCHEDULE,
+} from './training/merchant-language.js';
 
 function cleanAttributeLabel(label: string): string {
   return label
@@ -19,22 +31,17 @@ const SKIP_ATTRIBUTE_LABELS =
 
 export function parseScheduleFilter(message: string): 'active_now' | 'upcoming' | 'expired' | undefined {
   const text = message.toLowerCase();
-  if (/\b(expired|already ended|past (?:their |the )?end)\b/.test(text)) return 'expired';
-  if (/\b(upcoming|not yet started|starts in the future)\b/.test(text)) return 'upcoming';
-  if (/\bscheduled\b/.test(text)) return 'upcoming';
-  if (/\b(running|currently active|active now|in effect)\b/.test(text)) return 'active_now';
-  if (/\blive\b/.test(text) && /\bpromotions?\b/.test(text)) return 'active_now';
+  if (EXPIRED_SCHEDULE.test(text)) return 'expired';
+  if (UPCOMING_SCHEDULE.test(text)) return 'upcoming';
+  if (SCHEDULED_WORD.test(text)) return 'upcoming';
+  if (ACTIVE_NOW_SCHEDULE.test(text)) return 'active_now';
+  if (LIVE_WORD.test(text) && PROMOTION_WORD.test(text)) return 'active_now';
   return undefined;
 }
 
 function parseExclusivityFilters(text: string, seen: Set<string>): CustomAttributeFilter[] {
-  const specs: Array<[RegExp, string]> = [
-    [/\b(?:globally exclusive|global exclusive|exclusivity(?:\s+is|\s+of)?\s+global)\b/i, 'global'],
-    [/\b(?:class exclusive|exclusive to class|exclusivity(?:\s+is|\s+of)?\s+class)\b/i, 'class'],
-    [/\b(?:no exclusivity|not exclusive|non-exclusive|exclusivity(?:\s+is|\s+of)?\s+(?:no|none))\b/i, 'no'],
-  ];
   const filters: CustomAttributeFilter[] = [];
-  for (const [pattern, value] of specs) {
+  for (const [pattern, value] of EXCLUSIVITY_PHRASES) {
     if (!pattern.test(text)) continue;
     const key = `exclusivity=${value}`;
     if (seen.has(key)) continue;
@@ -45,8 +52,7 @@ function parseExclusivityFilters(text: string, seen: Set<string>): CustomAttribu
 }
 
 function isContextOnlyAttribute(name: string): boolean {
-  const cleaned = name.replace(/^(and|or|with|where|plus|the)\s+/i, '').trim();
-  return /^(campaigns?|coupons?|customer groups?|source codes?(?:\s+groups?)?|assigned promotions?)$/i.test(cleaned);
+  return isQualifierLabel(name);
 }
 
 function dedupeCustomAttributeFilters(filters: CustomAttributeFilter[]): CustomAttributeFilter[] {
@@ -127,24 +133,6 @@ function parsePresenceAttributeFilters(text: string, seen: Set<string>): CustomA
   }
   return filters;
 }
-
-const QUESTION_WORDS = new Set([
-  'also',
-  'want',
-  'know',
-  'what',
-  'show',
-  'see',
-  'tell',
-  'those',
-  'these',
-  'promotions',
-  'promotion',
-  'filter',
-  'accordingly',
-  'i',
-  'me',
-]);
 
 export function looksLikeFieldPhrase(attribute: string): boolean {
   const words = cleanAttributeLabel(attribute)
@@ -228,8 +216,8 @@ export function parseNaturalLanguageCustomFilters(text: string): CustomAttribute
   filters.push(...parseConfiguredAttributeFilters(text, seen));
 
   const patterns: RegExp[] = [
-    /\b(?:with|where|having|and|plus|or|,)\s+(?:the\s+)?([a-z][\w\s]{0,48}?)\s+(starts?\s+with|begins?\s+with|ends?\s+with|does\s+not\s+contain|not\s+contains?|is\s+not|not\s+equals?|does\s+not\s+equal|contains?|includes?|mentions?|before|after|as|is|equals?|=\s*|:)\s*["']?([^"'\n,;]+?)["']?(?=\s+(?:and|or|with|where)\b|[\s.?!,]|$)/gi,
-    /\bfind\s+(?:the\s+)?promotions?\s+with\s+([a-z][\w\s]{0,48}?)\s+(contains?|includes?|mentions?|as|is|equals?)\s*["']?([^"'\n,;]+?)["']?(?=\s+(?:and|with|where)\b|[\s.?!,]|$)/gi,
+    /\b(?:with|where|having|and|plus|or|,)\s+(?:the\s+)?([a-z][\w\s]{0,48}?)\s+(starts?\s+with|begins?\s+with|ends?\s+with|does\s+not\s+contain|not\s+contains?|is\s+not|not\s+equals?|does\s+not\s+equal|contains?|includes?|mentions?|before|after|as|is|equals?|=\s*|:)\s*["']?([^"'\n,.;!?]+?)["']?(?=\s+(?:and|or|with|where|also)\b|[.?!,]|$)/gi,
+    /\bfind\s+(?:the\s+)?promotions?\s+with\s+([a-z][\w\s]{0,48}?)\s+(contains?|includes?|mentions?|as|is|equals?)\s*["']?([^"'\n,.;!?]+?)["']?(?=\s+(?:and|or|with|where|also)\b|[.?!,]|$)/gi,
   ];
 
   for (const pattern of patterns) {
@@ -265,7 +253,14 @@ export function parseNaturalLanguageCustomFilters(text: string): CustomAttribute
       if (seen.has(key)) continue;
       seen.add(key);
 
-      const operator = operatorFromWord(operatorWord);
+      let operator = operatorFromWord(operatorWord);
+      const before = text.slice(Math.max(0, (match.index ?? 0) - 24), match.index ?? 0);
+      if (
+        (operator === 'equals' || operator === 'contains') &&
+        NEGATION_BEFORE_CLAUSE.test(before)
+      ) {
+        operator = operator === 'contains' ? 'not_contains' : 'not_equals';
+      }
       filters.push({ attribute, operator, value });
     }
   }
@@ -321,7 +316,14 @@ export function sanitizeSpokenFilters(
     const phrase = cleanAttributeLabel(filter.attribute).toLowerCase();
     const value = String(filter.value ?? '');
     if (presence.has(phrase) && (value.length > 40 || value.split(/\s+/).filter(Boolean).length > 6)) return false;
-    return true;
+    const compact = value.toLowerCase().replace(/\s+/g, ' ').trim();
+    const shadowed = merged.some((other) => {
+      if (other === filter) return false;
+      if (cleanAttributeLabel(other.attribute).toLowerCase() !== phrase) return false;
+      const otherValue = String(other.value ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+      return otherValue.length > compact.length && otherValue.startsWith(`${compact} `);
+    });
+    return !shadowed;
   });
   return usable.length ? usable : undefined;
 }
