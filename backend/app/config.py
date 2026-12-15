@@ -64,6 +64,13 @@ class Settings(BaseSettings):
     post_rate_per_minute: int = Field(default=60, ge=1, le=1_000)
     metrics_enabled: bool = False
     otlp_trace_endpoint: HttpUrl | None = None
+    bm_shared_secret: SecretStr = SecretStr("")
+    bm_allowed_sites: str = ""
+    bm_max_skew_seconds: int = Field(default=60, ge=5, le=300)
+
+    @property
+    def bm_site_allowlist(self) -> frozenset[str]:
+        return frozenset(site.strip() for site in self.bm_allowed_sites.split(",") if site.strip())
 
     @field_validator("rag_database_url")
     @classmethod

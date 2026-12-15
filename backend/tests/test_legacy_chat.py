@@ -81,6 +81,7 @@ async def harness(
             {
                 "environment": "testing",
                 "identity": None,
+                "gemini": None,
                 "mutation_journal": None,
                 "frontend_dir": None,
                 "sfcc": {
@@ -193,7 +194,6 @@ async def test_search_sse_order_payloads_and_versioned_detail() -> None:
     ("body", "snippet"),
     [
         ({"message": "help"}, "I can read promotions"),
-        ({"message": "list active promotions"}, "does not make changes"),
         ({"message": "list enabled disabled promotions"}, "does not make changes"),
         ({"message": "delete promotion SALE-01"}, "does not make changes"),
         (

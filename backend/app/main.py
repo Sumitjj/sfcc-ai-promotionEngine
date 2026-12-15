@@ -13,9 +13,10 @@ from redis.backoff import NoBackoff
 from starlette.exceptions import HTTPException
 
 from app.ai.advanced import PromotionIntelligence
+from app.ai.examples import ExampleMemory
 from app.ai.planner import AttributeRegistry, Field
 from app.ai.provider import GeminiProvider
-from app.api import chat, knowledge, mutations, promotions
+from app.api import bm, chat, knowledge, mutations, promotions
 from app.api.deps import (
     Access,
     ApiError,
@@ -24,6 +25,7 @@ from app.api.deps import (
     handle_api_validation,
     handle_scapi_error,
 )
+from app.bm_auth import BmAuthenticator
 from app.config import Settings
 from app.errors import handle_http_error
 from app.guards import ActorRateLimit, GuardedRequests
@@ -64,6 +66,7 @@ def create_app(
         Field(field.name, field.kind, field.many, field.choices, source="getPromotion")
         for field in config.custom_promotion_fields
     )
+    examples = ExampleMemory()
 
     def local_cache() -> PromotionCache:
         return PromotionCache(
@@ -95,7 +98,9 @@ def create_app(
             if provider is not None:
                 checks.append(Check("gemini", provider.health, required=False))
             app.state.gemini = provider
-            app.state.chat = ChatService(advanced=PromotionIntelligence(attributes, provider))
+            app.state.chat = ChatService(
+                advanced=PromotionIntelligence(attributes, provider, examples)
+            )
             if config.identity is not None:
                 verifier = OidcVerifier(client, config.identity)
                 app.state.verifier = verifier
@@ -186,12 +191,17 @@ def create_app(
         logger.info("application_stopped")
 
     app = FastAPI(title="SFCC Promotion Intelligence", version="0.1.0", lifespan=lifespan)
+    app.state.settings = config
     app.state.environment = config.environment
+    app.state.bm_auth = BmAuthenticator(
+        config.bm_shared_secret.get_secret_value(),
+        config.bm_max_skew_seconds,
+    )
     app.state.http_client = None
     app.state.scapi = None
     app.state.verifier = None
     app.state.mutations = None
-    app.state.chat = ChatService(advanced=PromotionIntelligence(attributes))
+    app.state.chat = ChatService(advanced=PromotionIntelligence(attributes, examples=examples))
     app.state.gemini = None
     app.state.knowledge = None
     app.state.knowledge_index = None
@@ -230,6 +240,7 @@ def create_app(
     router.include_router(chat.router)
     app.include_router(router, prefix="/api/v1")
     app.include_router(router, prefix="/api", include_in_schema=False)
+    app.include_router(bm.router, prefix="/api/v1")
     app.include_router(knowledge.router, prefix="/api/v1")
 
     @app.get("/healthz", tags=["health"])

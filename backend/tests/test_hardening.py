@@ -226,6 +226,7 @@ async def test_health_checks_are_bounded_cached_and_distinguish_optional_outage(
 async def test_app_readiness_reflects_oauth_outage_without_affecting_liveness() -> None:
     settings = Settings.model_validate(
         {
+            "gemini": None,
             "sfcc": {
                 "site": {
                     "short_code": "mock0001",

@@ -44,9 +44,17 @@ class MerchantQuery:
         return payload
 
 
+_FILLER = re.compile(
+    r"\b(?:please|me|the|all|only|just|we|do|have|there|our|currently)\b",
+    re.IGNORECASE,
+)
 _SCHEDULE = re.compile(
-    r"(?:(?:list|show|find)(?: all)? )?"
-    r"(running|currently active|live|upcoming|expired) (?:(product|order|shipping) )?promotions\??",
+    r"(?:(?:please )?(?:(?:list|show|find|get|count)(?: me)?(?: all| of)?|how many|what are|"
+    r"which are|give me)(?: the)? )?"
+    r"(?P<modifier>running now|currently active|active now|in effect|running|active|live|"
+    r"upcoming|scheduled|already ended|expired)"
+    r"(?: (?P<klass>product|order|shipping))?"
+    r" (?:promotions?|promotion list)\??",
     re.IGNORECASE,
 )
 _EXCLUSIVE = re.compile(
@@ -66,19 +74,29 @@ _DISPLAY = re.compile(
 )
 
 
+def casual_phrase(message: str) -> str:
+    """Drop polite filler so 'show me all the enabled promotions only' is a catalog question."""
+    return re.sub(r"\s+", " ", _FILLER.sub(" ", message.strip().rstrip("?!. "))).strip()
+
+
 def parse_merchant_query(message: str) -> MerchantQuery | None:
-    if match := _SCHEDULE.fullmatch(message):
-        modifier = match[1].casefold()
+    wording = message if _SCHEDULE.fullmatch(message) else casual_phrase(message)
+    if match := _SCHEDULE.fullmatch(wording):
+        modifier = match["modifier"].casefold()
         schedule: Schedule = (
             "upcoming"
-            if modifier == "upcoming"
+            if modifier in {"upcoming", "scheduled"}
             else "expired"
-            if modifier == "expired"
+            if modifier in {"expired", "already ended"}
             else "active_now"
         )
+        kind: Literal["list", "count"] = (
+            "count" if re.match(r"(?i)(?:how many|count)\b", wording) else "list"
+        )
         return MerchantQuery(
+            kind=kind,
             enabled=None if schedule == "expired" else True,
-            promotion_class=match[2].casefold() if match[2] else None,
+            promotion_class=match["klass"].casefold() if match["klass"] else None,
             schedule=schedule,
         )
     if match := _EXCLUSIVE.fullmatch(message):
@@ -99,27 +117,38 @@ def parse_merchant_query(message: str) -> MerchantQuery | None:
 def schedule_match(
     schedule: Schedule, start: object, end: object, *, now: datetime | None = None
 ) -> bool | None:
-    """Missing date evidence is unknown; explicit nulls are unbounded endpoints."""
+    """Match a promotion's own dates. A missing start has begun; a missing end stays open."""
 
     def date(value: object) -> tuple[bool, datetime | None]:
         if value is None:
             return True, None
+        if isinstance(value, datetime):
+            return True, value if value.tzinfo is not None else value.replace(tzinfo=UTC)
         if not isinstance(value, str):
             return False, None
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        calendar = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+        if calendar:
+            text = f"{calendar[1]}-{int(calendar[2]):02d}-{int(calendar[3]):02d}"
         try:
-            result = datetime.fromisoformat(value)
+            result = datetime.fromisoformat(text)
         except ValueError:
             return False, None
-        return (result.tzinfo is not None), result
+        return True, result if result.tzinfo is not None else result.replace(tzinfo=UTC)
 
     clock = now or datetime.now(UTC)
-    if schedule == "expired":
-        valid, right = date(end)
-        return (right is not None and right < clock) if valid else None
-    valid_left, left = date(start)
+    known_left, left = date(start)
+    known_right, right = date(end)
     if schedule == "upcoming":
-        return (left is not None and left > clock) if valid_left else None
-    valid_right, right = date(end)
-    if not valid_left or not valid_right:
+        return (left is not None and left > clock) if known_left else None
+    if schedule == "expired":
+        return (right is not None and right < clock) if known_right else None
+    if not known_left or not known_right:
         return None
-    return (left is None or left <= clock) and (right is None or right >= clock)
+    if left is not None and clock < left:
+        return False
+    if right is not None and clock > right:
+        return False
+    return True

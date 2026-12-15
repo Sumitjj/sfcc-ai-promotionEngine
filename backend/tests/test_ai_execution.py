@@ -1,6 +1,7 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -8,6 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.ai.advanced import PromotionIntelligence
+from app.ai.examples import ExampleMemory
 from app.ai.planner import AttributeRegistry, Field, FieldKind
 from app.ai.provider import GeminiProvider, GeminiSettings
 from app.integrations.sfcc.client import ScapiClient
@@ -45,6 +47,8 @@ PROMOTIONS = [
 @asynccontextmanager
 async def fixture(
     proposal: dict[str, object] | None = None,
+    promotions: list[dict[str, object]] | None = None,
+    examples: ExampleMemory | None = None,
 ) -> AsyncIterator[tuple[ChatService, ChatContext, list[httpx.Request]]]:
     requests: list[httpx.Request] = []
 
@@ -69,6 +73,7 @@ async def fixture(
             )
         if request.url.host == "account.demandware.com":
             return httpx.Response(200, json={"access_token": "fixture", "expires_in": 300})
+        catalog = promotions if promotions is not None else PROMOTIONS
         assert request.url.host == "abcde123.api.commercecloud.salesforce.com"
         assert request.url.params["siteId"] == "RefArch"
         if request.method == "POST":
@@ -95,7 +100,7 @@ async def fixture(
                             ],
                         },
                     )
-            hits = PROMOTIONS
+            hits = catalog
             if term := body["query"].get("termQuery"):
                 hits = [hit for hit in hits if hit.get(term["fields"][0]) in term["values"]]
             return httpx.Response(
@@ -111,7 +116,7 @@ async def fixture(
             return httpx.Response(
                 200, json={"promotionRule": {"discount": {"type": "percentage", "percentage": 10}}}
             )
-        row = next(item for item in PROMOTIONS if item["id"] == request.url.path.split("/")[-1])
+        row = next(item for item in catalog if item["id"] == request.url.path.split("/")[-1])
         return httpx.Response(200, json=row)
 
     creds = Credentials.model_validate({"client_id": "read", "client_secret": "fixture"})
@@ -125,7 +130,7 @@ async def fixture(
         )
         registry = AttributeRegistry([Field("c_offerType", FieldKind.STRING)])
         yield (
-            ChatService(advanced=PromotionIntelligence(registry, provider)),
+            ChatService(advanced=PromotionIntelligence(registry, provider, examples)),
             ChatContext(ChatScope("actor", "f_ecom_zzzz_001/RefArch"), scapi, "req-1"),
             requests,
         )
@@ -193,6 +198,50 @@ async def test_prompt_schedule_filters_live_promotions() -> None:
         result = await turn(chat, ctx, "Which promotions are live in the store right now?")
         assert result["parseSource"] == "llm"
         assert [row["id"] for row in result["explorerHits"]] == ["p1"]
+
+
+@pytest.mark.asyncio
+async def test_open_ended_promotions_stay_in_an_active_list(tmp_path: Path) -> None:
+    catalog = [
+        {"id": "open", "enabled": True, "promotionClass": "order"},
+        {
+            "id": "ended",
+            "enabled": True,
+            "promotionClass": "order",
+            "startDate": "2010-01-01",
+            "endDate": "2011-01-01",
+        },
+        {"id": "off", "enabled": False, "promotionClass": "product"},
+    ]
+    memory = ExampleMemory(tmp_path / "examples.json")
+    async with fixture(None, catalog, memory) as (chat, ctx, _served):
+        result = await turn(chat, ctx, "active promotion list")
+        assert [row["id"] for row in result["explorerHits"]] == ["open"]
+        stored = json.loads((tmp_path / "examples.json").read_text(encoding="utf-8"))
+        assert stored["examples"][0]["question"] == "active promotion list"
+        assert stored["examples"][0]["plan"]["schedule"] == "active_now"
+
+
+@pytest.mark.asyncio
+async def test_next_question_receives_training_and_learned_examples(tmp_path: Path) -> None:
+    proposal = {
+        "needs_clarification": False,
+        "plan": {
+            "intent": "PROMOTION_SEARCH",
+            "nodes": [
+                {"kind": "comparison", "field": "enabled", "op": "equals", "value": True},
+                {"kind": "comparison", "field": "c_offerType", "op": "equals", "value": "cashback"},
+                {"kind": "and", "children": [0, 1]},
+            ],
+        },
+    }
+    memory = ExampleMemory(tmp_path / "examples.json")
+    async with fixture(proposal, None, memory) as (chat, _ctx, served):
+        await turn(chat, _ctx, "Which enabled promotions offer cashback?")
+        sent = json.loads(next(req.content for req in served if "googleapis" in req.url.host))
+        text = sent["contents"][0]["parts"][0]["text"]
+        assert "running promotions" in text
+        assert "verified_examples" in text
 
 
 @pytest.mark.asyncio

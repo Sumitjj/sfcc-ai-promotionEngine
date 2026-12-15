@@ -8,6 +8,7 @@ from time import monotonic
 from typing import Literal, Protocol
 from uuid import uuid4
 
+from app.ai.merchant_language import casual_phrase
 from app.integrations.sfcc import wire
 from app.integrations.sfcc.adapters import Collection, Promotions
 from app.integrations.sfcc.client import ScapiClient
@@ -116,7 +117,7 @@ def deterministic_intent(message: str, last_intent: Intent | None) -> Intent:
             promotion_class=next((kind for kind in _CLASSES if kind == count[1]), None),
         )
     prompt = message.removesuffix("?")
-    search = _SEARCH.fullmatch(prompt)
+    search = _SEARCH.fullmatch(prompt) or _SEARCH.fullmatch(casual_phrase(prompt))
     if search is None and (question := _COUNT_QUESTION.fullmatch(prompt)):
         search = _SEARCH.fullmatch(question[1])
     if search:
