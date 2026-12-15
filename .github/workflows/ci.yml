@@ -1,0 +1,101 @@
+name: Migration checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    services:
+      pgvector:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture -d fixture"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.10.12"
+      - name: Install locked dependencies
+        run: uv sync --locked --python 3.12
+      - name: Check style and types
+        run: |
+          uv run --locked ruff check app tests migrations
+          uv run --locked ruff format --check app tests migrations
+          uv run --locked mypy
+      - name: Test with coverage
+        env:
+          PROMO_APP_RAG_TEST_DATABASE_URL: postgresql+asyncpg://fixture:fixture@127.0.0.1:${{ job.services.pgvector.ports[5432] }}/fixture
+          PROMO_APP_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
+        run: uv run --locked python -m pytest --cov=app --cov-report=term-missing
+      - name: Scan source and locked dependencies
+        run: |
+          uv run --locked bandit -r app migrations
+          requirements="$RUNNER_TEMP/promotion-requirements.txt"
+          uv export --locked --all-groups --no-emit-project --output-file "$requirements"
+          uv run --locked pip-audit --disable-pip --require-hashes -r "$requirements"
+
+  container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify the Compose service
+        run: |
+          docker compose config --quiet
+          PROMOTION_IMAGE=promotion-local:ci PROMOTION_ENV_FILE=.env.example \
+            docker compose -f compose.production.yaml config --quiet
+          docker compose up --build --wait --wait-timeout 120
+          for endpoint in healthz livez readyz; do
+            curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:8000/$endpoint"
+          done
+          docker compose exec -T backend sh -c 'test "$(id -u)" -ne 0'
+          docker compose exec -T backend alembic upgrade head --sql >/dev/null
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Clean up
+        if: always()
+        run: docker compose down
+
+  frontend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: node --test tests/frontend-confirmation.test.cjs

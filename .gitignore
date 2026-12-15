@@ -5,3 +5,12 @@ data/promo-cache/
 data/chat-sessions/
 launch.json
 tasks.json
+
+# Python backend artifacts
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/

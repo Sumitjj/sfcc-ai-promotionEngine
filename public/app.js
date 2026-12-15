@@ -82,7 +82,10 @@ function onCacheToggleChange() {
   localStorage.setItem('promoBuddy.cacheEnabled', isCacheEnabled() ? '1' : '0');
 }
 
+let serverManagedPromotions = false;
+
 function getConfigs() {
+  if (serverManagedPromotions) return { cacheEnabled: isCacheEnabled() };
   return {
     cacheEnabled: isCacheEnabled(),
     sfccConfig: {
@@ -124,6 +127,39 @@ function appendWelcomeMessage() {
   currentChatTurn = null;
 }
 
+function renderChatMarkdown(content, text) {
+  if (!window.marked) {
+    content.textContent = text;
+    return;
+  }
+  const parsed = document.createElement('template');
+  parsed.innerHTML = marked.parse(text, { breaks: true, gfm: true });
+  const allowed = new Set([
+    'P', 'BR', 'EM', 'STRONG', 'S', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE', 'HR',
+    'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'A',
+  ]);
+  function copy(parent, node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parent.append(document.createTextNode(node.textContent));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || !allowed.has(node.tagName)) return;
+    const element = document.createElement(node.tagName.toLowerCase());
+    if (node.tagName === 'A') {
+      try {
+        const url = new URL(node.getAttribute('href') || '', location.origin);
+        if (url.protocol === 'https:' || url.origin === location.origin) element.href = url.href;
+      } catch {
+        // Keep the label when the destination is invalid.
+      }
+    }
+    for (const child of node.childNodes) copy(element, child);
+    parent.append(element);
+  }
+  content.replaceChildren();
+  for (const node of parsed.content.childNodes) copy(content, node);
+}
+
 function addMessage(text, role, isMarkdown = false) {
   const box = document.getElementById('chatBox');
 
@@ -145,8 +181,8 @@ function addMessage(text, role, isMarkdown = false) {
 
     const content = document.createElement('div');
     content.className = 'msg-bot-content';
-    if (isMarkdown && window.marked) {
-      content.innerHTML = marked.parse(text, { breaks: true, gfm: true });
+    if (isMarkdown) {
+      renderChatMarkdown(content, text);
     } else {
       content.textContent = text;
     }
@@ -676,7 +712,7 @@ function openBotStream() {
       box.scrollTop = box.scrollHeight;
     },
     finish(markdown) {
-      if (window.marked) content.innerHTML = marked.parse(markdown, { breaks: true, gfm: true });
+      if (window.marked) renderChatMarkdown(content, markdown);
       else content.textContent = markdown;
       box.scrollTop = box.scrollHeight;
     },
@@ -806,6 +842,16 @@ async function handleChatSubmit(e) {
   if (typeof wireTableFlyoutDismiss === 'function') wireTableFlyoutDismiss();
   const res = await fetch('/api/defaults');
   const d = await res.json();
+  if (!res.ok) {
+    setStatus(d.error || 'Could not load configuration', 'error');
+    return;
+  }
+  serverManagedPromotions = d.mutationConfirmations === true;
+  if (serverManagedPromotions) {
+    for (const id of ['cfgBasicAuth', 'cfgShortCode', 'cfgOrgId', 'cfgSiteId', 'cfgTenantId']) {
+      document.getElementById(id).disabled = true;
+    }
+  }
   document.getElementById('cfgShortCode').value = d.shortCode;
   document.getElementById('cfgOrgId').value = d.orgId;
   document.getElementById('cfgSiteId').value = d.siteId;

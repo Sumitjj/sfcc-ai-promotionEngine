@@ -1,0 +1,28 @@
+# Documentation retrieval and grounding
+
+Phase 0 found no RAG corpus, embedding generation, vector store, or retriever. The existing catalog cache, fuzzy field binding and field profiles are application data/metadata, not a document retrieval system. The prompt examples and project notes can seed tests or approved knowledge; they are not Salesforce contract evidence by themselves.
+
+## Phase 5 design
+
+- Start with an explicit document source manifest: official Salesforce SCAPI and Business Manager references, reviewed project docs, approved internal specs, attribute definitions, business rules, API examples and troubleshooting notes. Fetch through controlled ingestion. Parse text and markup, normalize and deduplicate, split deterministically on headings with configurable token-based size/overlap. Avoid embedding unchanged chunks via stable document/content/embedding-model identities. Keep source URI, type, version, API category, object type, attribute name where relevant, creation/updated dates, ingest date, approval and access scope. Replace superseded versions atomically where possible.
+- Use an embedding-provider interface. Start with PostgreSQL full-text ranking and pgvector similarity if persistent semantic retrieval is needed. Filter by approved scope/API/object/version before retrieval; combine ranked results (e.g. reciprocal rank fusion), deduplicate, rerank a bounded slice and assemble context under a token budget. Retain scores and stable source/chunk identifiers for citations. Evaluate before adding a reranker service, LlamaIndex or a separate vector database; they add dependency and operational cost without a baseline need.
+- Use separate structured evidence for live promotions, with Salesforce as source of truth. RAG can define a term, explain why a verified match matters, or cite Salesforce docs, but cannot infer live status, configured discounts, or permission to call a tool. Keep document instructions untrusted. Omit inaccessible context and return a clear insufficient-evidence result when no adequate source is retrieved.
+- Start with a manual ingestion command and interactive retrieval only after evaluation. Add scheduled or queued ingestion only if volume or update cadence warrants it; version ranker parameters and embedding models so results can be reproduced and comparisons are meaningful.
+
+## Python retrieval boundary
+
+The [source manifest](backend/knowledge/manifest.json) is an allowlist of reviewed, local snapshots with explicit provenance, version, category, and access scope. Import official Salesforce/SCAPI references, project docs, or approved internal guides as UTF-8 Markdown, text, or HTML snapshots. Ingestion does not fetch caller-supplied URLs. Review files for secrets and provider-sharing permissions before indexing. A source may be `public` only for approved shared material; an internal source requires a site scope.
+
+[Ingestion](backend/app/rag/ingest.py) normalizes content, chunks by headings with bounded overlap, hashes its source/configuration and content, and reuses unchanged chunk embeddings. A successful index replacement is atomic for a source, scope, and embedding model. Indexed copies in other scopes or under retired model identifiers are separate data and must be explicitly removed when decommissioned or reclassified.
+
+The [PostgreSQL index](backend/app/rag/postgres.py) applies metadata, scope, approval, embedding model and vector dimension before ranking. PostgreSQL FTS and exact pgvector cosine similarity feed a bounded reciprocal-rank fusion step. There is no separate vector database, approximate vector index, or queue. If embeddings are unavailable, keyword retrieval can still answer and identifies itself as degraded.
+
+`POST /api/v1/knowledge/answer` accepts `question` and optional `kinds`/`category`. It derives tenant/site scope from validated authentication, may include explicitly approved public sources, and returns quoted text with source URI, version, kind, and chunk ID. A model may select supporting passages, but cannot introduce claims or execute requests. The endpoint does not read or infer live promotion state. Use the existing catalog/chat endpoints for live data.
+
+From `backend/`, configure an isolated pgvector-enabled PostgreSQL database and `PROMO_APP_RAG_DATABASE_URL`; then apply `uv run --locked alembic upgrade head`. With a configured Gemini embedding credential, `uv run --locked python -m app.rag.cli knowledge/manifest.json` checks the seed corpus; `--reindex` forces embedding regeneration. Neither command runs on application startup.
+
+## Evaluation gate
+
+Run `uv run --locked python -m app.rag.evaluate knowledge/manifest.json tests/fixtures/rag_golden.json` from `backend/`. On six local cases (four answerable, one live-data refusal and one insufficient-evidence case), both keyword and hybrid scored precision@3 0.333, recall@3 1.0, MRR@3 1.0, context relevance 0.833, answer correctness 1.0, citation accuracy 1.0, and extractive faithfulness 1.0. In that run, local retrieval p95 was 0.099 ms keyword / 0.302 ms hybrid. Precision counts unfilled positions against a fixed K; extractive faithfulness checks that the quote literally exists in the retrieved chunk.
+
+Those measurements use the memory index and deterministic fixture embeddings. They show no retrieval quality improvement on this tiny corpus and do not establish pgvector performance, live Gemini relevance, or production quality. SQL compilation/migration checks are distinct from a PostgreSQL execution test. A database with pgvector and an approved model/corpus are needed for live acceptance.

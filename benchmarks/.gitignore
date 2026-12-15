@@ -1,0 +1,5 @@
+.loopback-*/
+smoke.json
+smoke.md
+__pycache__/
+.ruff_cache/

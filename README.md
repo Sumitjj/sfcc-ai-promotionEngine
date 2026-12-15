@@ -1,24 +1,18 @@
 # Promotion Intelligence (SFCC)
 
-Node.js + TypeScript workbench for **Salesforce B2C Commerce promotions**: natural-language chat, SCAPI list/filter/CRUD, and a cached promotion catalog (Redis optional, disk fallback).
+Python workbench for Salesforce B2C Commerce promotions. It serves the existing browser UI, the promotion catalog, chat, and confirmed promotion changes.
 
-## Setup
+## Run locally
 
-```bash
-npm install
-cp .env.example .env   # SFCC + Gemini credentials
-npm run dev            # default http://localhost:3000 (see PORT in .env)
+Python 3.12 and [uv](https://docs.astral.sh/uv/) 0.10.12 are required. From the repository root in PowerShell:
+
+```powershell
+cd backend
+uv sync --locked --python 3.12
+$env:PROMO_APP_FRONTEND_DIR = (Resolve-Path ..\public)
+uv run --locked uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Production: `npm run build && npm start`.
+Open `http://127.0.0.1:8000/`. `/healthz`, `/livez`, and `/readyz` work without external services. Promotion and chat routes need the `PROMO_APP_SFCC__*` and `PROMO_APP_IDENTITY__*` settings in `backend\.env`; see `.env.example`. Stop the server with Ctrl+C.
 
-## Features
-
-- **AI Assistant** — Gemini parses intent; list/filter runs against the local promotion cache (minimal SCAPI per chat turn).
-- **Explorer** — Dashboard table, column filters, promotion CRUD via UI modals.
-- **Cache** — Sync reloads the catalog from SFCC; 24h TTL (`PROMO_CACHE_*` in `.env.example`).
-
-## Notes
-
-- Promotion shells are managed through SCAPI `pricing/promotions/v1`. The promotion view also requests `getPromotionDiscountRule`. On instances where that operation is not enabled, Salesforce returns 404 even when the promotion exists.
-- Configure `SFCC_*` and `GEMINI_API_KEY` in `.env` or in the in-app Configuration panel.
+The Node.js server has been removed. Its browser assets remain in `public/` and are served by this application.

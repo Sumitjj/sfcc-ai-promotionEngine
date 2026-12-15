@@ -1,0 +1,54 @@
+{"sources": [
+  {
+    "path": "account-manager.md",
+    "source": {
+      "id": "account-manager",
+      "uri": "project://docs/SFCC_INTEGRATION.md#oauth-and-transport",
+      "title": "Account Manager authorization",
+      "version": "migration-v1",
+      "kind": "project",
+      "category": "auth",
+      "scope": "public",
+      "approved": true
+    }
+  },
+  {
+    "path": "promotion-search.md",
+    "source": {
+      "id": "promotion-search",
+      "uri": "project://docs/SFCC_INTEGRATION.md#search-enrichment-and-completeness",
+      "title": "Promotion search and catalog completeness",
+      "version": "migration-v1",
+      "kind": "project",
+      "category": "search",
+      "scope": "public",
+      "approved": true
+    }
+  },
+  {
+    "path": "discount-rule.md",
+    "source": {
+      "id": "discount-rule",
+      "uri": "project://docs/SFCC_INTEGRATION.md#search-enrichment-and-completeness",
+      "title": "Promotion shell and discount rule",
+      "version": "migration-v1",
+      "kind": "project",
+      "category": "rules",
+      "scope": "public",
+      "approved": true
+    }
+  },
+  {
+    "path": "write-confirmation.md",
+    "source": {
+      "id": "write-confirmation",
+      "uri": "project://docs/SECURITY.md#python-api-and-promotion-writes",
+      "title": "Workbench write confirmation",
+      "version": "migration-v1",
+      "kind": "project",
+      "category": "writes",
+      "scope": "public",
+      "approved": true
+    }
+  }
+]}

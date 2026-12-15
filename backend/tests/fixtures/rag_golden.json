@@ -1,0 +1,38 @@
+[
+  {
+    "question": "What grant do SCAPI Admin operations use?",
+    "sources": ["account-manager"],
+    "fact": "client-credentials grant",
+    "status": "grounded"
+  },
+  {
+    "question": "Can promotion class be used as a search filter?",
+    "sources": ["promotion-search"],
+    "fact": "does not establish support for class as a filter",
+    "status": "grounded"
+  },
+  {
+    "question": "Does a promotion callout confirm a fixed amount?",
+    "sources": ["discount-rule"],
+    "fact": "callout is not evidence",
+    "status": "grounded"
+  },
+  {
+    "question": "What should I do after an unknown mutation outcome?",
+    "sources": ["write-confirmation"],
+    "fact": "reconcile it against live Salesforce",
+    "status": "grounded"
+  },
+  {
+    "question": "Which enabled promotions are active now?",
+    "sources": [],
+    "fact": "",
+    "status": "live_data_required"
+  },
+  {
+    "question": "What color is Saturn?",
+    "sources": [],
+    "fact": "",
+    "status": "insufficient_evidence"
+  }
+]

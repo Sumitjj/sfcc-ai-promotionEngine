@@ -1,0 +1,9 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    environment:
+      PROMO_APP_ENVIRONMENT: local
+      PROMO_APP_LOG_LEVEL: INFO
+    ports:
+      - "127.0.0.1:8000:8000"

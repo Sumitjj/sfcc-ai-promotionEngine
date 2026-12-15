@@ -1,0 +1,26 @@
+services:
+  backend:
+    image: ${PROMOTION_IMAGE:?set PROMOTION_IMAGE to an immutable Python release image}
+    env_file:
+      - ${PROMOTION_ENV_FILE:?set PROMOTION_ENV_FILE to the deployment-managed environment file}
+    environment:
+      PROMO_APP_ENVIRONMENT: production
+      PROMO_APP_FRONTEND_DIR: /opt/promotion/public
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./public:/opt/promotion/public:ro
+      - journal:/var/lib/promotion
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    stop_grace_period: 45s
+    restart: unless-stopped
+
+volumes:
+  journal:

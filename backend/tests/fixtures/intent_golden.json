@@ -1,0 +1,49 @@
+[
+  {
+    "id": "count-enabled-orders",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "how many order promotions are enabled",
+    "expected": {"kind": "count", "statusFilter": "enabled", "classFilter": "order"}
+  },
+  {
+    "id": "enabled-orders",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "enabled order promotions",
+    "expected": {"kind": "list", "statusFilter": "enabled", "classFilter": "order"}
+  },
+  {
+    "id": "enabled-only",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "enabled promotions",
+    "expected": {"kind": "list", "statusFilter": "enabled", "classFilter": "all"}
+  },
+  {
+    "id": "scheduled-is-not-enabled",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "running promotions",
+    "expected": {"kind": "list", "statusFilter": "enabled", "scheduleFilter": "active_now"}
+  },
+  {
+    "id": "upcoming-product",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "upcoming product promotions",
+    "expected": {"kind": "list", "statusFilter": "enabled", "classFilter": "product", "scheduleFilter": "upcoming"}
+  },
+  {
+    "id": "multiword-non-equality",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "how many promotion are not having the offer type as fill the bag",
+    "expected": {
+      "kind": "count",
+      "customAttributeFilters": [{"operator": "not_equals", "value": "fill the bag"}]
+    }
+  },
+  {
+    "id": "custom-exists-project",
+    "source": "src/eval/promotionIntentEval.ts",
+    "message": "Show promotions configured with region and tell me what is the currency of those promotions",
+    "expected": {
+      "kind": "list", "customAttributeFilters": [{"operator": "exists"}], "detailFields": ["currency"]
+    }
+  }
+]

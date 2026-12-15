@@ -827,6 +827,13 @@ function collectOverviewPayload(enabled) {
     customAttributes,
   };
   if (!payload.tags.length && !(Array.isArray(record.tags) && record.tags.length)) delete payload.tags;
+  if (typeof serverManagedPromotions !== 'undefined' && serverManagedPromotions) {
+    for (const key of ['archived', 'disableGloballyExcluded', 'searchable']) {
+      if (payload[key] === Boolean(record[key])) delete payload[key];
+    }
+    if (!Object.values(payload.calloutMsg).some((text) => text.trim())
+      && !record.calloutMsg) delete payload.calloutMsg;
+  }
   return payload;
 }
 
@@ -853,11 +860,11 @@ async function saveOverviewPromotion(enabled, busyTitle) {
       ...(promoView?.record || {}),
       ...result,
       name: payload.name,
-      calloutMsg: payload.calloutMsg,
+      ...(payload.calloutMsg ? { calloutMsg: payload.calloutMsg } : {}),
       enabled: payload.enabled,
       promotionClass: payload.promotionClass,
       exclusivity: payload.exclusivity,
-      archived: payload.archived,
+      ...(payload.archived !== undefined ? { archived: payload.archived } : {}),
       ...(payload.tags ? { tags: payload.tags } : {}),
       ...(payload.customAttributes || {}),
     };
@@ -1459,7 +1466,7 @@ async function handleCrudModalSubmit(event) {
         return;
       }
 
-      const result = await crudRemovePromotion(expectedId);
+      const result = await crudRemovePromotion(expectedId, typedId);
       if (!result || result.error) {
         setCrudModalAlert(result?.error || 'Failed to delete promotion.');
         if (submitBtn) submitBtn.disabled = false;
